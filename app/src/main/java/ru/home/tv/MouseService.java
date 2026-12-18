@@ -304,7 +304,7 @@ public class MouseService extends AccessibilityService {
                 if (unmuted) {
                     unmutedDone = true;
                     unmutedAt = now;
-                    lastActionTime = 0;
+                    lastActionTime = now;
                     Log.d("TV_AUTO", "unmuted, fsAttempts=" + fullscreenAttempts);
                 }
             }
@@ -333,11 +333,11 @@ public class MouseService extends AccessibilityService {
             finishUnmute();
             return;
         }
-        if (unmutedDone && now - unmutedAt > 12000) {
+        if (unmutedDone && now - unmutedAt > 8000) {
             finishUnmute();
             return;
         }
-        if (fullscreenAttempts >= 5 && now - lastActionTime > 1200) {
+        if (fullscreenAttempts >= 4 && now - lastActionTime > 1200) {
             finishUnmute();
             return;
         }
@@ -371,13 +371,15 @@ public class MouseService extends AccessibilityService {
     private void tapNode(AccessibilityNodeInfo node) {
         try {
             AccessibilityNodeInfo target = node;
-            AccessibilityNodeInfo p = node.getParent();
-            for (int d = 0; d < 3 && p != null; d++) {
-                if (p.isClickable()) {
-                    target = p;
-                    break;
+            if (!target.isClickable()) {
+                AccessibilityNodeInfo p = node.getParent();
+                for (int d = 0; d < 3 && p != null; d++) {
+                    if (p.isClickable()) {
+                        target = p;
+                        break;
+                    }
+                    p = p.getParent();
                 }
-                p = p.getParent();
             }
             Rect r = new Rect();
             target.getBoundsInScreen(r);
@@ -434,13 +436,15 @@ public class MouseService extends AccessibilityService {
         try {
             if (labelContains(root, needle)) {
                 AccessibilityNodeInfo target = root;
-                AccessibilityNodeInfo p = root.getParent();
-                for (int d = 0; d < 3 && p != null; d++) {
-                    if (p.isClickable()) {
-                        target = p;
-                        break;
+                if (!target.isClickable()) {
+                    AccessibilityNodeInfo p = root.getParent();
+                    for (int d = 0; d < 3 && p != null; d++) {
+                        if (p.isClickable()) {
+                            target = p;
+                            break;
+                        }
+                        p = p.getParent();
                     }
-                    p = p.getParent();
                 }
                 if (target.isClickable()
                         && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
@@ -463,6 +467,12 @@ public class MouseService extends AccessibilityService {
     }
 
     private AccessibilityNodeInfo findFullscreenButton(AccessibilityNodeInfo root) {
+        AccessibilityNodeInfo byLabel = findFullscreenByLabel(root);
+        if (byLabel != null) return byLabel;
+        return findBottomRightButton(root);
+    }
+
+    private AccessibilityNodeInfo findFullscreenByLabel(AccessibilityNodeInfo root) {
         try {
             CharSequence t = root.getText();
             CharSequence cd = root.getContentDescription();
@@ -471,7 +481,6 @@ public class MouseService extends AccessibilityService {
                     || labelContains(root, "полный экран")
                     || labelContains(root, "на весь экран")
                     || labelContains(root, "во весь экран")
-                    || labelContains(root, "развернуть")
                     || labelContains(root, "fullscreen")
                     || labelContains(root, "full screen");
             boolean exit = labelContains(root, "выйти") || labelContains(root, "выход")
@@ -481,13 +490,50 @@ public class MouseService extends AccessibilityService {
             for (int i = 0; i < root.getChildCount(); i++) {
                 AccessibilityNodeInfo ch = root.getChild(i);
                 if (ch != null) {
-                    AccessibilityNodeInfo res = findFullscreenButton(ch);
+                    AccessibilityNodeInfo res = findFullscreenByLabel(ch);
                     if (res != null) return res;
                 }
             }
         } catch (Exception ignored) {
         }
         return null;
+    }
+
+    private AccessibilityNodeInfo findBottomRightButton(AccessibilityNodeInfo root) {
+        AccessibilityNodeInfo best = null;
+        try {
+            if (root.isClickable()) {
+                Rect r = new Rect();
+                root.getBoundsInScreen(r);
+                boolean exit = labelContains(root, "выйти") || labelContains(root, "выход")
+                        || labelContains(root, "закрыть") || labelContains(root, "свернуть")
+                        || labelContains(root, "уменьшить") || labelContains(root, "exit");
+                if (!exit && r.width() > 0 && r.height() > 0
+                        && r.width() < screenW / 4 && r.height() < screenH / 4
+                        && r.top > screenH * 0.75f && r.left > screenW * 0.65f) {
+                    best = root;
+                }
+            }
+            for (int i = 0; i < root.getChildCount(); i++) {
+                AccessibilityNodeInfo ch = root.getChild(i);
+                if (ch != null) {
+                    AccessibilityNodeInfo res = findBottomRightButton(ch);
+                    if (res != null) {
+                        if (best == null) {
+                            best = res;
+                        } else {
+                            Rect ra = new Rect();
+                            Rect rb = new Rect();
+                            best.getBoundsInScreen(ra);
+                            res.getBoundsInScreen(rb);
+                            if (rb.centerX() > ra.centerX()) best = res;
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return best;
     }
 
     private int dp(int v) {
