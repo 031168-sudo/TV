@@ -118,18 +118,17 @@ public class MouseService extends AccessibilityService {
         CharSequence c = event.getClassName();
         String pkg = p == null ? "" : p.toString();
         String cls = c == null ? "" : c.toString();
-        if (isBrowser(pkg) || cls.contains("Activity")) {
-            fgPackage = pkg;
-        }
         if (isBrowser(pkg)) {
+            fgPackage = pkg;
             if (cls.contains("FirstRunActivity") || cls.contains("FirstRun")) {
                 wantMouse = true;
                 enableMouse();
             } else if (wantMouse) {
                 enableMouse();
             }
-        } else if (mouseOn) {
-            disableMouse(false);
+        } else if (pkg.equals(getPackageName())) {
+            // вернулись в приложение ТВ — курсор больше не нужен
+            if (mouseOn) disableMouse(false);
             wantMouse = false;
         }
     }
