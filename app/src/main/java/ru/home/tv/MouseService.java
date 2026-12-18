@@ -72,6 +72,8 @@ public class MouseService extends AccessibilityService {
     private boolean diagSent = false;
     private boolean diagDumped = false;
     private long diagStartedAt = 0;
+    private int diagSnaps = 0;
+    private long lastSnapAt = 0;
 
     public static void arm() {
         wantMouse = true;
@@ -289,13 +291,15 @@ public class MouseService extends AccessibilityService {
         fullscreenDone = false;
         fullscreenAttempts = 0;
         autoUnmuteRunning = true;
-        autoDeadline = SystemClock.uptimeMillis() + 25000L;
+        autoDeadline = SystemClock.uptimeMillis() + 23000L;
         unmutedAt = 0;
         lastCenterTap = 0;
         lastActionTime = 0;
         diagLog.setLength(0);
         diagSent = false;
         diagDumped = false;
+        diagSnaps = 0;
+        lastSnapAt = 0;
         diagStartedAt = SystemClock.uptimeMillis();
         diagLog.append("START ").append(new java.util.Date()).append(" delay=").append(delay)
                 .append(" screen=").append(screenW).append("x").append(screenH)
@@ -335,6 +339,36 @@ public class MouseService extends AccessibilityService {
         if (isFullscreen(root)) {
             fullscreenDone = true;
         }
+        if (root != null && diagSnaps < 5 && now - lastSnapAt >= 2200) {
+            lastSnapAt = now;
+            diagSnaps++;
+            AccessibilityNodeInfo cand = findFullscreenButton(root);
+            diag("SNAP#" + diagSnaps + " unmuted=" + unmutedDone + " full=" + fullscreenDone
+                    + " webTop=" + webViewTop(root) + " controls=" + hasPlayerControls(root)
+                    + " cand=" + (cand == null ? "null" : labelPreview(cand)));
+            if (cand != null) logFs("SNAP#" + diagSnaps + "-cand", cand);
+            dumpTree(root, 0, new int[]{0});
+        }
+        if (root != null && !fullscreenDone && now - diagStartedAt > 3000) {
+            if (findNodeByText(root, "выйти из полно")
+                    || findNodeByText(root, "exit fullscreen")) {
+                fullscreenDone = true;
+            } else {
+                AccessibilityNodeInfo fsLabel = findFullscreenByLabel(root);
+                if (fsLabel != null && now - lastActionTime >= 1000) {
+                    fullscreenAttempts++;
+                    lastActionTime = now;
+                    logFs("independent-label", fsLabel);
+                    tapNode(fsLabel);
+                    handler.postDelayed(unmuteRunnable, 1300);
+                    return;
+                }
+                if (fsLabel == null && !diagDumped && now - diagStartedAt > 5000) {
+                    diagDumped = true;
+                    diag("NO_LABEL_FS unmuted=" + unmutedDone + " base=" + findGenericBottomButton(root));
+                }
+            }
+        }
         if (root != null) {
             if (!unmutedDone) {
                 boolean unmuted = clickNodeByText(root, "включить звук");
@@ -362,26 +396,6 @@ public class MouseService extends AccessibilityService {
                     handler.postDelayed(unmuteRunnable, 450);
                     return;
                 }
-            } else if (!fullscreenDone) {
-                if (findNodeByText(root, "выйти из полно")
-                        || findNodeByText(root, "exit fullscreen")) {
-                    fullscreenDone = true;
-                } else {
-                    AccessibilityNodeInfo fs = findFullscreenButton(root);
-                    if (fs != null && now - lastActionTime >= 900) {
-                        fullscreenAttempts++;
-                        lastActionTime = now;
-                        logFs("retry", fs);
-                        tapNode(fs);
-                        handler.postDelayed(unmuteRunnable, 1300);
-                        return;
-                    }
-                    if (fs == null && !diagDumped) {
-                        diagDumped = true;
-                        diag("FS_NULL unmuted=" + unmutedDone + " webTop=" + webViewTop(root));
-                        dumpTree(root, 0, new int[]{0});
-                    }
-                }
             }
         }
         if (unmutedDone && fullscreenDone) {
@@ -408,6 +422,14 @@ public class MouseService extends AccessibilityService {
             return;
         }
         handler.postDelayed(unmuteRunnable, controlsVisible ? 450 : 300);
+    }
+
+    private String labelPreview(AccessibilityNodeInfo n) {
+        try {
+            return "t=" + n.getText() + " cd=" + n.getContentDescription() + " click=" + n.isClickable();
+        } catch (Exception e) {
+            return "?";
+        }
     }
 
     private void logFs(String stage, AccessibilityNodeInfo fs) {
@@ -582,7 +604,7 @@ public class MouseService extends AccessibilityService {
         autoUnmuteRunning = false;
         handler.removeCallbacks(unmuteRunnable);
         Toast.makeText(this, failedFullscreen
-                ? "Диагностика: полный экран не включился"
+                ? "Диагностика отправлена (полный экран не включился)"
                 : "Диагностика отправлена", Toast.LENGTH_LONG).show();
         uploadDiag();
         disableMouse(false);
