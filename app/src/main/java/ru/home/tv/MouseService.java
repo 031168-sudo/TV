@@ -291,7 +291,7 @@ public class MouseService extends AccessibilityService {
         fullscreenDone = false;
         fullscreenAttempts = 0;
         autoUnmuteRunning = true;
-        autoDeadline = SystemClock.uptimeMillis() + 23000L;
+        autoDeadline = SystemClock.uptimeMillis() + 24000L;
         unmutedAt = 0;
         lastCenterTap = 0;
         lastActionTime = 0;
@@ -339,15 +339,9 @@ public class MouseService extends AccessibilityService {
         if (isFullscreen(root)) {
             fullscreenDone = true;
         }
-        if (root != null && diagSnaps < 5 && now - lastSnapAt >= 2200) {
+        if (root != null && diagSnaps < 9 && now - lastSnapAt >= 2500) {
             lastSnapAt = now;
-            diagSnaps++;
-            AccessibilityNodeInfo cand = findFullscreenButton(root);
-            diag("SNAP#" + diagSnaps + " unmuted=" + unmutedDone + " full=" + fullscreenDone
-                    + " webTop=" + webViewTop(root) + " controls=" + hasPlayerControls(root)
-                    + " cand=" + (cand == null ? "null" : labelPreview(cand)));
-            if (cand != null) logFs("SNAP#" + diagSnaps + "-cand", cand);
-            dumpTree(root, 0, new int[]{0});
+            diagSnapshot(root, now);
         }
         if (root != null && !fullscreenDone && now - diagStartedAt > 3000) {
             if (findNodeByText(root, "выйти из полно")
@@ -365,7 +359,9 @@ public class MouseService extends AccessibilityService {
                 }
                 if (fsLabel == null && !diagDumped && now - diagStartedAt > 5000) {
                     diagDumped = true;
-                    diag("NO_LABEL_FS unmuted=" + unmutedDone + " base=" + findGenericBottomButton(root));
+                    AccessibilityNodeInfo b = findGenericBottomButton(root);
+                    diag("NO_LABEL_FS unmuted=" + unmutedDone + " base="
+                            + (b == null ? "null" : labelPreview(b)));
                 }
             }
         }
@@ -422,6 +418,119 @@ public class MouseService extends AccessibilityService {
             return;
         }
         handler.postDelayed(unmuteRunnable, controlsVisible ? 450 : 300);
+    }
+
+    private void diagSnapshot(AccessibilityNodeInfo root, long now) {
+        diagSnaps++;
+        StringBuilder sb = new StringBuilder();
+        sb.append("SNAP#").append(diagSnaps).append(" t=").append(now - diagStartedAt)
+                .append(" unmuted=").append(unmutedDone).append(" full=").append(fullscreenDone)
+                .append(" webTop=").append(webViewTop(root))
+                .append(" controls=").append(hasPlayerControls(root))
+                .append(" url=").append(findUrlText(root))
+                .append(" title=").append(webViewTitle(root)).append("\n");
+        int[] c = new int[]{0, 0};
+        collectSnapshot(root, 0, sb, c);
+        AccessibilityNodeInfo cand = findFullscreenButton(root);
+        if (cand != null) {
+            Rect r = new Rect();
+            cand.getBoundsInScreen(r);
+            sb.append("  FS=").append(labelPreview(cand)).append(" bounds=").append(r).append("\n");
+        } else {
+            sb.append("  FS=null\n");
+        }
+        diag(sb.toString());
+    }
+
+    private String findUrlText(AccessibilityNodeInfo node) {
+        if (node == null) return "";
+        try {
+            CharSequence cls = node.getClassName();
+            CharSequence t = node.getText();
+            if (cls != null && cls.toString().contains("EditText") && t != null
+                    && t.toString().contains("kinopoisk")) {
+                String u = t.toString();
+                return u.length() > 90 ? u.substring(0, 90) : u;
+            }
+            for (int i = 0; i < node.getChildCount(); i++) {
+                String r = findUrlText(node.getChild(i));
+                if (r != null && !r.isEmpty()) return r;
+            }
+        } catch (Exception ignored) {
+        }
+        return "";
+    }
+
+    private String webViewTitle(AccessibilityNodeInfo node) {
+        if (node == null) return "";
+        try {
+            CharSequence cls = node.getClassName();
+            if (cls != null && cls.toString().contains("WebView")) {
+                CharSequence t = node.getText();
+                if (t != null) {
+                    String s = t.toString();
+                    return s.length() > 45 ? s.substring(0, 45) : s;
+                }
+                return "";
+            }
+            for (int i = 0; i < node.getChildCount(); i++) {
+                String r = webViewTitle(node.getChild(i));
+                if (r != null && !r.isEmpty()) return r;
+            }
+        } catch (Exception ignored) {
+        }
+        return "";
+    }
+
+    private static final String[] SNAP_KEYWORDS = {
+            "звук", "плеер", "полноэкран", "полный экран", "на весь экран",
+            "развернуть", "пауза", "воспроиз", "прямой эфир", "закрыть",
+            "настрой", "выйти", "эфир"
+    };
+
+    private void collectSnapshot(AccessibilityNodeInfo node, int depth, StringBuilder sb, int[] c) {
+        if (node == null || depth > 25) return;
+        try {
+            CharSequence t = node.getText();
+            CharSequence cd = node.getContentDescription();
+            String ts = t == null ? "" : t.toString();
+            String ds = cd == null ? "" : cd.toString();
+            String low = (ts + " " + ds).toLowerCase();
+            boolean kw = false;
+            for (String k : SNAP_KEYWORDS) {
+                if (low.contains(k)) {
+                    kw = true;
+                    break;
+                }
+            }
+            Rect r = new Rect();
+            node.getBoundsInScreen(r);
+            if (kw && !low.trim().isEmpty() && c[0] < 30) {
+                c[0]++;
+                String tt = ts.length() > 110 ? ts.substring(0, 110) + "..." : ts;
+                String dd = ds.length() > 60 ? ds.substring(0, 60) : ds;
+                String cls = String.valueOf(node.getClassName());
+                int dot = cls.lastIndexOf('.');
+                if (dot > 0) cls = cls.substring(dot + 1);
+                sb.append("  L ").append(cls).append(" t=").append(tt)
+                        .append(" d=").append(dd).append(" @").append(r)
+                        .append(" c=").append(node.isClickable() ? 1 : 0).append("\n");
+            }
+            if (node.isClickable() && c[1] < 18 && r.width() > 0 && r.height() > 0
+                    && r.width() < screenW * 0.35f && r.height() < screenH * 0.35f
+                    && r.top > screenH * 0.55f) {
+                c[1]++;
+                String tt = ts.length() > 45 ? ts.substring(0, 45) : ts;
+                String dd = ds.length() > 45 ? ds.substring(0, 45) : ds;
+                sb.append("  B t=").append(tt).append(" d=").append(dd)
+                        .append(" @").append(r).append("\n");
+            }
+            for (int i = 0; i < node.getChildCount(); i++) {
+                AccessibilityNodeInfo ch = node.getChild(i);
+                if (ch != null) collectSnapshot(ch, depth + 1, sb, c);
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private String labelPreview(AccessibilityNodeInfo n) {
