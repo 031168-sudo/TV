@@ -10,6 +10,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -304,6 +305,7 @@ public class MouseService extends AccessibilityService {
                     unmutedDone = true;
                     unmutedAt = now;
                     lastActionTime = 0;
+                    Log.d("TV_AUTO", "unmuted, fsAttempts=" + fullscreenAttempts);
                 }
             }
             if (unmutedDone && !fullscreenDone) {
@@ -315,9 +317,14 @@ public class MouseService extends AccessibilityService {
                     if (fs != null) {
                         fullscreenAttempts++;
                         lastActionTime = now;
+                        Rect dbg = new Rect();
+                        fs.getBoundsInScreen(dbg);
+                        Log.d("TV_AUTO", "fs button text=" + fs.getText() + " cd=" + fs.getContentDescription() + " bounds=" + dbg + " clickable=" + fs.isClickable());
                         tapNode(fs);
                         handler.postDelayed(unmuteRunnable, 1200);
                         return;
+                    } else {
+                        Log.d("TV_AUTO", "fs button null; controls=" + findNodeByText(root, "выключить звук") + " hasMute=" + findNodeByText(root, "включить звук") + " fsText=" + findNodeByText(root, "полноэкран"));
                     }
                 }
             }
@@ -334,6 +341,7 @@ public class MouseService extends AccessibilityService {
             finishUnmute();
             return;
         }
+        Log.d("TV_AUTO", "step root=" + (root != null) + " unmuted=" + unmutedDone + " full=" + fullscreenDone + " fsTry=" + fullscreenAttempts + " dtCenter=" + (now - lastCenterTap));
         // показываем элементы управления плеером тапом по центру, но не чаще раза в 2,5 с
         if (now - lastCenterTap >= 2500) {
             dispatchTap(screenW / 2f, screenH / 2f);
@@ -388,6 +396,7 @@ public class MouseService extends AccessibilityService {
     }
 
     private void finishUnmute() {
+        Log.d("TV_AUTO", "finish unmuted=" + unmutedDone + " full=" + fullscreenDone);
         autoUnmuteRunning = false;
         handler.removeCallbacks(unmuteRunnable);
         disableMouse(false);
