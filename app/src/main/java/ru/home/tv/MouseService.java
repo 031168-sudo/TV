@@ -17,6 +17,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -24,6 +25,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 /**
  * Курсор для браузера, управляемый пультом (D-pad), и автозапуск плеера.
@@ -349,6 +351,7 @@ public class MouseService extends AccessibilityService {
                 fullscreenDone = true;
             } else {
                 AccessibilityNodeInfo fsLabel = findFullscreenByLabel(root);
+                if (fsLabel == null) fsLabel = findFullscreenInOtherWindows();
                 if (fsLabel != null && now - lastActionTime >= 1000) {
                     fullscreenAttempts++;
                     lastActionTime = now;
@@ -432,6 +435,7 @@ public class MouseService extends AccessibilityService {
         int[] c = new int[]{0, 0};
         boolean playerish = hasPlayerControls(root) || findNodeByText(root, "плеер");
         collectSnapshot(root, 0, sb, c, playerish);
+        if (playerish) dumpWindows(sb);
         AccessibilityNodeInfo cand = findFullscreenButton(root);
         if (cand != null) {
             Rect r = new Rect();
@@ -532,6 +536,86 @@ public class MouseService extends AccessibilityService {
             }
         } catch (Exception ignored) {
         }
+    }
+
+    private void dumpWindows(StringBuilder sb) {
+        try {
+            List<AccessibilityWindowInfo> wins = getWindows();
+            sb.append("  WINS=").append(wins.size()).append("\n");
+            for (AccessibilityWindowInfo w : wins) {
+                Rect wr = new Rect();
+                w.getBoundsInScreen(wr);
+                sb.append("  WIN id=").append(w.getId()).append(" type=").append(w.getType())
+                        .append(" layer=").append(w.getLayer())
+                        .append(" active=").append(w.isActive())
+                        .append(" focused=").append(w.isFocused())
+                        .append(" bounds=").append(wr)
+                        .append(" title=").append(w.getTitle()).append("\n");
+                if (w.isActive()) continue;
+                AccessibilityNodeInfo wrn = null;
+                try {
+                    wrn = w.getRoot();
+                } catch (Exception ignored) {
+                }
+                if (wrn == null) {
+                    sb.append("    root=null\n");
+                    continue;
+                }
+                sb.append("    rootPkg=").append(wrn.getPackageName())
+                        .append(" cls=").append(wrn.getClassName()).append("\n");
+                collectWindow(wrn, 0, sb, new int[]{0});
+            }
+        } catch (Exception e) {
+            sb.append("  WINS_ERR=").append(e).append("\n");
+        }
+    }
+
+    private void collectWindow(AccessibilityNodeInfo node, int depth, StringBuilder sb, int[] count) {
+        if (node == null || depth > 20 || count[0] > 25) return;
+        try {
+            CharSequence t = node.getText();
+            CharSequence cd = node.getContentDescription();
+            String ts = t == null ? "" : t.toString();
+            String ds = cd == null ? "" : cd.toString();
+            Rect r = new Rect();
+            node.getBoundsInScreen(r);
+            boolean smallClick = node.isClickable() && r.width() > 0 && r.height() > 0
+                    && r.width() < screenW * 0.5f && r.height() < screenH * 0.5f;
+            if ((!ts.trim().isEmpty() || !ds.trim().isEmpty() || smallClick) && count[0] < 25) {
+                count[0]++;
+                String cls = String.valueOf(node.getClassName());
+                int dot = cls.lastIndexOf('.');
+                if (dot > 0) cls = cls.substring(dot + 1);
+                String tt = ts.length() > 45 ? ts.substring(0, 45) + "..." : ts;
+                String dd = ds.length() > 45 ? ds.substring(0, 45) + "..." : ds;
+                sb.append("    N ").append(cls).append(" c=").append(node.isClickable() ? 1 : 0)
+                        .append(" t=").append(tt).append(" d=").append(dd)
+                        .append(" @").append(r).append("\n");
+            }
+            for (int i = 0; i < node.getChildCount(); i++) {
+                AccessibilityNodeInfo ch = node.getChild(i);
+                if (ch != null) collectWindow(ch, depth + 1, sb, count);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private AccessibilityNodeInfo findFullscreenInOtherWindows() {
+        try {
+            for (AccessibilityWindowInfo w : getWindows()) {
+                if (w.isActive()) continue;
+                AccessibilityNodeInfo wrn = null;
+                try {
+                    wrn = w.getRoot();
+                } catch (Exception ignored) {
+                }
+                if (wrn == null) continue;
+                AccessibilityNodeInfo f = findFullscreenByLabel(wrn);
+                if (f != null) return f;
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
     private String labelPreview(AccessibilityNodeInfo n) {
