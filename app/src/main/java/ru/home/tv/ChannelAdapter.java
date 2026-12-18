@@ -37,6 +37,7 @@ public class ChannelAdapter extends RecyclerView.Adapter<ChannelAdapter.Holder> 
     private final Set<String> favorites;
     private final Listener listener;
     private final List<Channel> items = new ArrayList<>();
+    private RecyclerView recyclerView;
 
     public ChannelAdapter(Context ctx, Set<String> favorites, Listener listener) {
         this.assets = ctx.getAssets();
@@ -65,7 +66,27 @@ public class ChannelAdapter extends RecyclerView.Adapter<ChannelAdapter.Holder> 
     }
 
     public void refreshStars() {
-        notifyDataSetChanged();
+        if (recyclerView == null) return;
+        for (int i = 0; i < recyclerView.getChildCount(); i++) {
+            View child = recyclerView.getChildAt(i);
+            int pos = recyclerView.getChildAdapterPosition(child);
+            if (pos >= 0 && pos < items.size()) {
+                TextView star = child.findViewById(R.id.star);
+                star.setVisibility(favorites.contains(items.get(pos).id) ? View.VISIBLE : View.GONE);
+            }
+        }
+    }
+
+    @Override
+    public void onAttachedToRecyclerView(@NonNull RecyclerView rv) {
+        super.onAttachedToRecyclerView(rv);
+        recyclerView = rv;
+    }
+
+    @Override
+    public void onDetachedFromRecyclerView(@NonNull RecyclerView rv) {
+        super.onDetachedFromRecyclerView(rv);
+        if (recyclerView == rv) recyclerView = null;
     }
 
     public int getItemCount() {
