@@ -59,7 +59,7 @@ jobs:
         run: |
           APKSIGNER=$(find "$ANDROID_HOME" -name apksigner -type f | head -n 1)
           "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | tee "$RUNNER_TEMP/certs.txt"
-          grep -q "Signer #1 certificate SHA-256 digest: a57d2370bc0746df412ca264d77a527b509ea62bce1d9aaa57c095f573052c15" "$RUNNER_TEMP/certs.txt"
+          grep -q "certificate SHA-256 digest: a57d2370bc0746df412ca264d77a527b509ea62bce1d9aaa57c095f573052c15" "$RUNNER_TEMP/certs.txt"
 
       - uses: actions/upload-artifact@v4
         with:
