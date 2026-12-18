@@ -258,6 +258,21 @@ public class MouseService extends AccessibilityService {
 
     // ---------- Автовключение звука и полного экрана в плеере ----------
 
+    private static final String[] PLAYER_CONTROL_LABELS = {
+            "звук", "прямой эфир", "пауза", "воспроиз", "закрыть плеер",
+            "назад на 10", "вперед на 10", "вперёд на 10"
+    };
+
+    private static final String[] NOT_FULLSCREEN_LABELS = {
+            "звук", "громк", "прямой", "эфир", "настрой", "закры", "пауз",
+            "воспроиз", "назад", "вперед", "вперёд", "секунд", "субтитр",
+            "качеств", "озвуч", "плеер", "ещё", "еще", "меню", "mute",
+            "volume", "pause", "play", "close", "seek", "quality", "audio",
+            "captions", "replay", "settings", "exit", "выйти", "выход",
+            "свернуть", "уменьшить", "полноэкран", "полный экран",
+            "на весь экран", "во весь экран", "fullscreen", "full screen"
+    };
+
     private void scheduleUnmute(long delay) {
         if (!wantMouse) return;
         unmutedDone = false;
@@ -306,25 +321,34 @@ public class MouseService extends AccessibilityService {
                     unmutedAt = now;
                     lastActionTime = now;
                     Log.d("TV_AUTO", "unmuted, fsAttempts=" + fullscreenAttempts);
+                    // панель сейчас видна — сразу пробуем кнопку полного экрана
+                    if (!fullscreenDone) {
+                        AccessibilityNodeInfo fs = findFullscreenButton(root);
+                        if (fs != null) {
+                            fullscreenAttempts++;
+                            lastActionTime = now;
+                            logFs("unmute-same-root", fs);
+                            tapNode(fs);
+                            handler.postDelayed(unmuteRunnable, 1300);
+                            return;
+                        }
+                    }
+                    handler.postDelayed(unmuteRunnable, 450);
+                    return;
                 }
-            }
-            if (unmutedDone && !fullscreenDone) {
+            } else if (!fullscreenDone) {
                 if (findNodeByText(root, "выйти из полно")
                         || findNodeByText(root, "exit fullscreen")) {
                     fullscreenDone = true;
-                } else if (now - lastActionTime >= 600) {
+                } else {
                     AccessibilityNodeInfo fs = findFullscreenButton(root);
-                    if (fs != null) {
+                    if (fs != null && now - lastActionTime >= 900) {
                         fullscreenAttempts++;
                         lastActionTime = now;
-                        Rect dbg = new Rect();
-                        fs.getBoundsInScreen(dbg);
-                        Log.d("TV_AUTO", "fs button text=" + fs.getText() + " cd=" + fs.getContentDescription() + " bounds=" + dbg + " clickable=" + fs.isClickable());
+                        logFs("retry", fs);
                         tapNode(fs);
-                        handler.postDelayed(unmuteRunnable, 1200);
+                        handler.postDelayed(unmuteRunnable, 1300);
                         return;
-                    } else {
-                        Log.d("TV_AUTO", "fs button null; controls=" + findNodeByText(root, "выключить звук") + " hasMute=" + findNodeByText(root, "включить звук") + " fsText=" + findNodeByText(root, "полноэкран"));
                     }
                 }
             }
@@ -333,21 +357,55 @@ public class MouseService extends AccessibilityService {
             finishUnmute();
             return;
         }
-        if (unmutedDone && now - unmutedAt > 8000) {
+        if (unmutedDone && now - unmutedAt > 15000) {
             finishUnmute();
             return;
         }
-        if (fullscreenAttempts >= 4 && now - lastActionTime > 1200) {
+        if (unmutedDone && fullscreenAttempts >= 6 && now - lastActionTime > 1300) {
             finishUnmute();
             return;
         }
-        Log.d("TV_AUTO", "step root=" + (root != null) + " unmuted=" + unmutedDone + " full=" + fullscreenDone + " fsTry=" + fullscreenAttempts + " dtCenter=" + (now - lastCenterTap));
-        // показываем элементы управления плеером тапом по центру, но не чаще раза в 2,5 с
-        if (now - lastCenterTap >= 2500) {
+        boolean controlsVisible = root != null && hasPlayerControls(root);
+        Log.d("TV_AUTO", "step root=" + (root != null) + " unmuted=" + unmutedDone
+                + " full=" + fullscreenDone + " fsTry=" + fullscreenAttempts
+                + " controls=" + controlsVisible + " dtCenter=" + (now - lastCenterTap));
+        // показываем панель, только если её нет; не тапаем по видимой панели
+        if ((!unmutedDone || !controlsVisible) && now - lastCenterTap >= 2000) {
             dispatchTap(screenW / 2f, screenH / 2f);
             lastCenterTap = now;
+            handler.postDelayed(unmuteRunnable, 550);
+            return;
         }
-        handler.postDelayed(unmuteRunnable, 700);
+        handler.postDelayed(unmuteRunnable, controlsVisible ? 450 : 300);
+    }
+
+    private void logFs(String stage, AccessibilityNodeInfo fs) {
+        try {
+            Rect r = new Rect();
+            fs.getBoundsInScreen(r);
+            Log.d("TV_AUTO", stage + " fs text=" + fs.getText()
+                    + " cd=" + fs.getContentDescription() + " bounds=" + r
+                    + " clickable=" + fs.isClickable());
+        } catch (Exception ignored) {
+        }
+    }
+
+    private boolean hasPlayerControls(AccessibilityNodeInfo root) {
+        return hasAnyLabel(root, PLAYER_CONTROL_LABELS);
+    }
+
+    private boolean hasAnyLabel(AccessibilityNodeInfo node, String[] needles) {
+        try {
+            for (String needle : needles) {
+                if (labelContains(node, needle)) return true;
+            }
+            for (int i = 0; i < node.getChildCount(); i++) {
+                AccessibilityNodeInfo ch = node.getChild(i);
+                if (ch != null && hasAnyLabel(ch, needles)) return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
     }
 
     private boolean isFullscreen(AccessibilityNodeInfo root) {
@@ -386,12 +444,16 @@ public class MouseService extends AccessibilityService {
             if (r.width() > 0 && r.height() > 0) {
                 float tx = r.centerX();
                 float ty = r.centerY();
-                // у нижнего края кнопка может быть обрезана — жмём чуть выше
                 if (r.bottom >= screenH - 4) ty = screenH - 36;
                 if (r.right >= screenW - 4) tx = screenW - 36;
+                Log.d("TV_AUTO", "tapNode bounds=" + r + " tap=" + tx + "," + ty);
                 dispatchTap(tx, ty);
-            } else if (target.isClickable()) {
-                target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            } else if (target.isClickable()
+                    && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                Log.d("TV_AUTO", "tapNode action click");
+            } else {
+                Log.d("TV_AUTO", "tapNode fallback coords");
+                dispatchTap(screenW - 42, screenH - 36);
             }
         } catch (Exception ignored) {
         }
@@ -399,8 +461,12 @@ public class MouseService extends AccessibilityService {
 
     private void finishUnmute() {
         Log.d("TV_AUTO", "finish unmuted=" + unmutedDone + " full=" + fullscreenDone);
+        boolean failedFullscreen = unmutedDone && !fullscreenDone;
         autoUnmuteRunning = false;
         handler.removeCallbacks(unmuteRunnable);
+        if (failedFullscreen) {
+            Toast.makeText(this, "Не удалось включить полный экран", Toast.LENGTH_SHORT).show();
+        }
         disableMouse(false);
         wantMouse = false;
     }
@@ -469,7 +535,7 @@ public class MouseService extends AccessibilityService {
     private AccessibilityNodeInfo findFullscreenButton(AccessibilityNodeInfo root) {
         AccessibilityNodeInfo byLabel = findFullscreenByLabel(root);
         if (byLabel != null) return byLabel;
-        return findBottomRightButton(root);
+        return findGenericBottomButton(root);
     }
 
     private AccessibilityNodeInfo findFullscreenByLabel(AccessibilityNodeInfo root) {
@@ -499,25 +565,45 @@ public class MouseService extends AccessibilityService {
         return null;
     }
 
-    private AccessibilityNodeInfo findBottomRightButton(AccessibilityNodeInfo root) {
+    private boolean hasExcludedLabel(AccessibilityNodeInfo node) {
+        try {
+            CharSequence t = node.getText();
+            if (t != null && t.length() <= 80) {
+                String s = t.toString().toLowerCase();
+                for (String bad : NOT_FULLSCREEN_LABELS) {
+                    if (s.contains(bad)) return true;
+                }
+            }
+            CharSequence cd = node.getContentDescription();
+            if (cd != null && cd.length() <= 80) {
+                String s = cd.toString().toLowerCase();
+                for (String bad : NOT_FULLSCREEN_LABELS) {
+                    if (s.contains(bad)) return true;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    private AccessibilityNodeInfo findGenericBottomButton(AccessibilityNodeInfo root) {
         AccessibilityNodeInfo best = null;
         try {
             if (root.isClickable()) {
                 Rect r = new Rect();
                 root.getBoundsInScreen(r);
-                boolean exit = labelContains(root, "выйти") || labelContains(root, "выход")
-                        || labelContains(root, "закрыть") || labelContains(root, "свернуть")
-                        || labelContains(root, "уменьшить") || labelContains(root, "exit");
-                if (!exit && r.width() > 0 && r.height() > 0
-                        && r.width() < screenW / 4 && r.height() < screenH / 4
-                        && r.top > screenH * 0.75f && r.left > screenW * 0.65f) {
+                boolean small = r.width() > 0 && r.height() > 0
+                        && r.width() < screenW * 0.25f && r.height() < screenH * 0.25f;
+                boolean bottomSide = r.top > screenH * 0.7f
+                        && (r.centerX() < screenW * 0.25f || r.centerX() > screenW * 0.75f);
+                if (small && bottomSide && !hasExcludedLabel(root)) {
                     best = root;
                 }
             }
             for (int i = 0; i < root.getChildCount(); i++) {
                 AccessibilityNodeInfo ch = root.getChild(i);
                 if (ch != null) {
-                    AccessibilityNodeInfo res = findBottomRightButton(ch);
+                    AccessibilityNodeInfo res = findGenericBottomButton(ch);
                     if (res != null) {
                         if (best == null) {
                             best = res;
