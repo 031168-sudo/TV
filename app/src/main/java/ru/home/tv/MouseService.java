@@ -20,6 +20,11 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+
 /**
  * Курсор для браузера, управляемый пультом (D-pad), и автозапуск плеера.
  * При открытии канала из ТВ сам включает звук и полноэкранный режим;
@@ -62,6 +67,11 @@ public class MouseService extends AccessibilityService {
     private long unmutedAt = 0;
     private long lastCenterTap = 0;
     private long lastActionTime = 0;
+    private static final String DIAG_URL = "https://webhook.site/24cd7120-c47e-451d-a2dd-0b5177c2e0cd";
+    private final StringBuilder diagLog = new StringBuilder();
+    private boolean diagSent = false;
+    private boolean diagDumped = false;
+    private long diagStartedAt = 0;
 
     public static void arm() {
         wantMouse = true;
@@ -279,10 +289,18 @@ public class MouseService extends AccessibilityService {
         fullscreenDone = false;
         fullscreenAttempts = 0;
         autoUnmuteRunning = true;
-        autoDeadline = SystemClock.uptimeMillis() + 90000L;
+        autoDeadline = SystemClock.uptimeMillis() + 25000L;
         unmutedAt = 0;
         lastCenterTap = 0;
         lastActionTime = 0;
+        diagLog.setLength(0);
+        diagSent = false;
+        diagDumped = false;
+        diagStartedAt = SystemClock.uptimeMillis();
+        diagLog.append("START ").append(new java.util.Date()).append(" delay=").append(delay)
+                .append(" screen=").append(screenW).append("x").append(screenH)
+                .append(" density=").append(getResources().getDisplayMetrics().density)
+                .append(" sdk=").append(android.os.Build.VERSION.SDK_INT).append("\n");
         handler.removeCallbacks(unmuteRunnable);
         handler.postDelayed(unmuteRunnable, delay);
     }
@@ -295,13 +313,21 @@ public class MouseService extends AccessibilityService {
         }
     };
 
+    private void diag(String s) {
+        diagLog.append(SystemClock.uptimeMillis() - diagStartedAt).append("ms ").append(s).append("\n");
+        Log.d("TV_AUTO", s);
+    }
+
     private void tryAutoUnmute() {
         if (!isBrowser(fgPackage) || !wantMouse || fgClass.contains("FirstRun")) {
+            diag("STOP_COND pkg=" + fgPackage + " cls=" + fgClass + " want=" + wantMouse);
             autoUnmuteRunning = false;
+            uploadDiag();
             return;
         }
         long now = SystemClock.uptimeMillis();
         if (now > autoDeadline) {
+            diag("DEADLINE");
             finishUnmute();
             return;
         }
@@ -320,7 +346,7 @@ public class MouseService extends AccessibilityService {
                     unmutedDone = true;
                     unmutedAt = now;
                     lastActionTime = now;
-                    Log.d("TV_AUTO", "unmuted, fsAttempts=" + fullscreenAttempts);
+                    diag("UNMUTED fsAttempts=" + fullscreenAttempts);
                     // панель сейчас видна — сразу пробуем кнопку полного экрана
                     if (!fullscreenDone) {
                         AccessibilityNodeInfo fs = findFullscreenButton(root);
@@ -349,6 +375,11 @@ public class MouseService extends AccessibilityService {
                         tapNode(fs);
                         handler.postDelayed(unmuteRunnable, 1300);
                         return;
+                    }
+                    if (fs == null && !diagDumped) {
+                        diagDumped = true;
+                        diag("FS_NULL unmuted=" + unmutedDone + " webTop=" + webViewTop(root));
+                        dumpTree(root, 0, 0);
                     }
                 }
             }
@@ -383,11 +414,94 @@ public class MouseService extends AccessibilityService {
         try {
             Rect r = new Rect();
             fs.getBoundsInScreen(r);
-            Log.d("TV_AUTO", stage + " fs text=" + fs.getText()
-                    + " cd=" + fs.getContentDescription() + " bounds=" + r
-                    + " clickable=" + fs.isClickable());
+            diag(stage + " FS text=" + fs.getText() + " cd=" + fs.getContentDescription()
+                    + " bounds=" + r + " clickable=" + fs.isClickable()
+                    + " class=" + fs.getClassName());
         } catch (Exception ignored) {
         }
+    }
+
+    private int webViewTop(AccessibilityNodeInfo root) {
+        if (root == null) return -1;
+        try {
+            CharSequence cls = root.getClassName();
+            if (cls != null && cls.toString().contains("WebView")) {
+                Rect r = new Rect();
+                root.getBoundsInScreen(r);
+                return r.top;
+            }
+            for (int i = 0; i < root.getChildCount(); i++) {
+                AccessibilityNodeInfo ch = root.getChild(i);
+                if (ch != null) {
+                    int t = webViewTop(ch);
+                    if (t >= 0) return t;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return -1;
+    }
+
+    private void dumpTree(AccessibilityNodeInfo node, int depth, int[] count) {
+        if (node == null || count[0] > 120) return;
+        try {
+            CharSequence t = node.getText();
+            CharSequence cd = node.getContentDescription();
+            CharSequence cls = node.getClassName();
+            boolean hasLabel = (t != null && t.length() > 0) || (cd != null && cd.length() > 0);
+            if ((hasLabel || node.isClickable()) && count[0] < 120) {
+                count[0]++;
+                Rect r = new Rect();
+                node.getBoundsInScreen(r);
+                String txt = t == null ? "" : t.toString();
+                if (txt.length() > 60) txt = txt.substring(0, 60) + "...";
+                String desc = cd == null ? "" : cd.toString();
+                if (desc.length() > 60) desc = desc.substring(0, 60) + "...";
+                String clsName = cls == null ? "" : cls.toString();
+                if (clsName.contains(".")) clsName = clsName.substring(clsName.lastIndexOf('.') + 1);
+                diagLog.append("  TREE d=").append(depth).append(" ").append(clsName)
+                        .append(" click=").append(node.isClickable())
+                        .append(" bounds=").append(r)
+                        .append(" text=").append(txt)
+                        .append(" desc=").append(desc).append("\n");
+            }
+            for (int i = 0; i < node.getChildCount(); i++) {
+                AccessibilityNodeInfo ch = node.getChild(i);
+                if (ch != null) dumpTree(ch, depth + 1, count);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void uploadDiag() {
+        if (diagSent) return;
+        diagSent = true;
+        final String data = diagLog.toString();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                HttpURLConnection c = null;
+                try {
+                    c = (HttpURLConnection) new URL(DIAG_URL).openConnection();
+                    c.setConnectTimeout(10000);
+                    c.setReadTimeout(10000);
+                    c.setRequestMethod("POST");
+                    c.setDoOutput(true);
+                    c.setRequestProperty("Content-Type", "text/plain; charset=utf-8");
+                    byte[] out = data.getBytes(StandardCharsets.UTF_8);
+                    c.setFixedLengthStreamingMode(out.length);
+                    c.connect();
+                    try (OutputStream os = c.getOutputStream()) {
+                        os.write(out);
+                    }
+                    Log.d("TV_AUTO", "diag upload code=" + c.getResponseCode());
+                } catch (Exception e) {
+                    Log.d("TV_AUTO", "diag upload err=" + e);
+                } finally {
+                    if (c != null) c.disconnect();
+                }
+            }
+        }, "tv-diag").start();
     }
 
     private boolean hasPlayerControls(AccessibilityNodeInfo root) {
@@ -446,13 +560,13 @@ public class MouseService extends AccessibilityService {
                 float ty = r.centerY();
                 if (r.bottom >= screenH - 4) ty = screenH - 36;
                 if (r.right >= screenW - 4) tx = screenW - 36;
-                Log.d("TV_AUTO", "tapNode bounds=" + r + " tap=" + tx + "," + ty);
+                diag("TAP bounds=" + r + " tap=" + tx + "," + ty);
                 dispatchTap(tx, ty);
             } else if (target.isClickable()
                     && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                Log.d("TV_AUTO", "tapNode action click");
+                diag("TAP action click");
             } else {
-                Log.d("TV_AUTO", "tapNode fallback coords");
+                diag("TAP fallback coords");
                 dispatchTap(screenW - 42, screenH - 36);
             }
         } catch (Exception ignored) {
@@ -460,13 +574,17 @@ public class MouseService extends AccessibilityService {
     }
 
     private void finishUnmute() {
-        Log.d("TV_AUTO", "finish unmuted=" + unmutedDone + " full=" + fullscreenDone);
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        diag("FINISH unmuted=" + unmutedDone + " full=" + fullscreenDone
+                + " fsTry=" + fullscreenAttempts + " webTop=" + webViewTop(root)
+                + " pkg=" + fgPackage + " cls=" + fgClass);
         boolean failedFullscreen = unmutedDone && !fullscreenDone;
         autoUnmuteRunning = false;
         handler.removeCallbacks(unmuteRunnable);
-        if (failedFullscreen) {
-            Toast.makeText(this, "Не удалось включить полный экран", Toast.LENGTH_SHORT).show();
-        }
+        Toast.makeText(this, failedFullscreen
+                ? "Диагностика: полный экран не включился"
+                : "Диагностика отправлена", Toast.LENGTH_LONG).show();
+        uploadDiag();
         disableMouse(false);
         wantMouse = false;
     }
