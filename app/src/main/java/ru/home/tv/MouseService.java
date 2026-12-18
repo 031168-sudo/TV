@@ -5,6 +5,7 @@ import android.accessibilityservice.GestureDescription;
 import android.graphics.Color;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
@@ -13,6 +14,7 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -47,11 +49,15 @@ public class MouseService extends AccessibilityService {
     private boolean mouseOn = false;
     private String fgPackage = "";
     private int screenW, screenH, size;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private int unmuteAttempts = 0;
+    private boolean autoUnmuteRunning = false;
 
     public static void arm() {
         wantMouse = true;
         if (instance != null) {
             instance.enableMouse();
+            instance.scheduleUnmute(2000);
         }
     }
 
@@ -125,6 +131,9 @@ public class MouseService extends AccessibilityService {
                 enableMouse();
             } else if (wantMouse) {
                 enableMouse();
+                if (cls.contains("ChromeTabbedActivity") || cls.contains("ChromeTabbed")) {
+                    scheduleUnmute(1800);
+                }
             }
         } else if (pkg.equals(getPackageName()) && cls.contains("Activity")) {
             // вернулись в приложение ТВ — курсор больше не нужен
@@ -222,8 +231,10 @@ public class MouseService extends AccessibilityService {
     }
 
     private void click() {
-        float cx = lp.x + size / 2f;
-        float cy = lp.y + size / 2f;
+        dispatchTap(lp.x + size / 2f, lp.y + size / 2f);
+    }
+
+    private void dispatchTap(float cx, float cy) {
         Path path = new Path();
         path.moveTo(cx, cy);
         path.lineTo(cx + 1, cy);
@@ -232,7 +243,118 @@ public class MouseService extends AccessibilityService {
         GestureDescription gesture = new GestureDescription.Builder()
                 .addStroke(stroke)
                 .build();
-        dispatchGesture(gesture, null, new Handler(Looper.getMainLooper()));
+        dispatchGesture(gesture, null, handler);
+    }
+
+    // ---------- Автовключение звука в плеере Кинопоиска ----------
+
+    private void scheduleUnmute(long delay) {
+        if (!wantMouse) return;
+        unmuteAttempts = 0;
+        autoUnmuteRunning = true;
+        handler.removeCallbacks(unmuteRunnable);
+        handler.postDelayed(unmuteRunnable, delay);
+    }
+
+    private final Runnable unmuteRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!autoUnmuteRunning) return;
+            tryAutoUnmute();
+        }
+    };
+
+    private void tryAutoUnmute() {
+        if (!isBrowser(fgPackage) || !wantMouse) {
+            autoUnmuteRunning = false;
+            return;
+        }
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root != null) {
+            if (clickNodeByText(root, "включить звук")) {
+                finishUnmute();
+                return;
+            }
+            if (findNodeByText(root, "выключить звук") || findNodeByText(root, "отключить звук")) {
+                finishUnmute();
+                return;
+            }
+        }
+        unmuteAttempts++;
+        if (unmuteAttempts > 8) {
+            autoUnmuteRunning = false;
+            return;
+        }
+        // показываем элементы управления плеером тапом по центру видео
+        dispatchTap(screenW / 2f, screenH / 2f);
+        handler.postDelayed(() -> {
+            if (!autoUnmuteRunning) return;
+            if (!isBrowser(fgPackage) || !wantMouse) {
+                autoUnmuteRunning = false;
+                return;
+            }
+            AccessibilityNodeInfo r = getRootInActiveWindow();
+            if (r != null) {
+                if (clickNodeByText(r, "включить звук")) {
+                    finishUnmute();
+                    return;
+                }
+                if (findNodeByText(r, "выключить звук") || findNodeByText(r, "отключить звук")) {
+                    finishUnmute();
+                    return;
+                }
+            }
+            handler.postDelayed(unmuteRunnable, 1800);
+        }, 600);
+    }
+
+    private void finishUnmute() {
+        autoUnmuteRunning = false;
+        handler.removeCallbacks(unmuteRunnable);
+        // видео играет со звуком — курсор больше не нужен
+        disableMouse(false);
+        wantMouse = false;
+    }
+
+    private boolean findNodeByText(AccessibilityNodeInfo root, String needle) {
+        try {
+            CharSequence t = root.getText();
+            if (t != null && t.toString().toLowerCase().contains(needle)) return true;
+            CharSequence cd = root.getContentDescription();
+            if (cd != null && cd.toString().toLowerCase().contains(needle)) return true;
+            for (int i = 0; i < root.getChildCount(); i++) {
+                AccessibilityNodeInfo ch = root.getChild(i);
+                if (ch != null && findNodeByText(ch, needle)) return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    private boolean clickNodeByText(AccessibilityNodeInfo root, String needle) {
+        try {
+            CharSequence t = root.getText();
+            CharSequence cd = root.getContentDescription();
+            boolean match = (t != null && t.toString().toLowerCase().contains(needle))
+                    || (cd != null && cd.toString().toLowerCase().contains(needle));
+            if (match) {
+                if (root.isClickable() && root.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    return true;
+                }
+                Rect r = new Rect();
+                root.getBoundsInScreen(r);
+                if (r.width() > 0 && r.height() > 0) {
+                    dispatchTap(r.centerX(), r.centerY());
+                    return true;
+                }
+            }
+            for (int i = 0; i < root.getChildCount(); i++) {
+                AccessibilityNodeInfo ch = root.getChild(i);
+                if (ch != null && clickNodeByText(ch, needle)) return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
     }
 
     private int dp(int v) {
