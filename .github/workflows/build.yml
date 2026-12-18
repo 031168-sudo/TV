@@ -30,8 +30,35 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Prepare signing key
+        env:
+          TV_SIGNING_BUNDLE: ${{ secrets.TV_SIGNING_BUNDLE }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TV_SIGNING_BUNDLE:-}" ]; then
+            echo "::error::Не задан секрет TV_SIGNING_BUNDLE" >&2
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/signing"
+          echo "$TV_SIGNING_BUNDLE" | base64 -d > "$RUNNER_TEMP/signing/bundle.zip"
+          unzip -q "$RUNNER_TEMP/signing/bundle.zip" -d "$RUNNER_TEMP/signing"
+          chmod 600 "$RUNNER_TEMP/signing/signing.p12"
+          STORE_PASS=$(sed -n 's/^storePassword=//p' "$RUNNER_TEMP/signing/signing.properties")
+          KEY_PASS=$(sed -n 's/^keyPassword=//p' "$RUNNER_TEMP/signing/signing.properties")
+          echo "::add-mask::$STORE_PASS"
+          echo "::add-mask::$KEY_PASS"
+          echo "TV_KEYSTORE_PATH=$RUNNER_TEMP/signing/signing.p12" >> "$GITHUB_ENV"
+          echo "TV_KEYSTORE_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
+          echo "TV_KEY_ALIAS=$(sed -n 's/^keyAlias=//p' "$RUNNER_TEMP/signing/signing.properties")" >> "$GITHUB_ENV"
+          echo "TV_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+
       - name: Build debug APK
         run: gradle --no-daemon --stacktrace assembleDebug
+
+      - name: Verify signature
+        run: |
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -E 'Signer #1 certificate (DN|SHA-256 digest)'
 
       - uses: actions/upload-artifact@v4
         with:
