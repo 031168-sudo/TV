@@ -322,10 +322,10 @@ public class MainActivity extends Activity {
 
     private void openChannel(Channel ch) {
         MouseService.arm();
-        if (!MouseService.isEnabledInSettings(this) && !warnedA11y) {
+        if (!MouseService.isEnabledInSettings(this)) {
             warnedA11y = true;
             Toast.makeText(this,
-                    "Для курсора включите «ТВ» в Настройки → Специальные возможности",
+                    "Звук не включится сам: включите «ТВ» в Настройки → Специальные возможности",
                     Toast.LENGTH_LONG).show();
         }
         Uri uri = Uri.parse(URL_BASE + ch.id);

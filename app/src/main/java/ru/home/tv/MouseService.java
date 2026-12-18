@@ -267,23 +267,13 @@ public class MouseService extends AccessibilityService {
     };
 
     private void tryAutoUnmute() {
-        if (!isBrowser(fgPackage) || !wantMouse || !fgClass.contains("ChromeTabbed")) {
+        if (!isBrowser(fgPackage) || !wantMouse || fgClass.contains("FirstRun")) {
             autoUnmuteRunning = false;
             return;
         }
-        AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root != null) {
-            if (clickNodeByText(root, "включить звук")) {
-                finishUnmute();
-                return;
-            }
-            if (findNodeByText(root, "выключить звук") || findNodeByText(root, "отключить звук")) {
-                finishUnmute();
-                return;
-            }
-        }
+        if (handlePlayerControls()) return;
         unmuteAttempts++;
-        if (unmuteAttempts > 8) {
+        if (unmuteAttempts > 35) {
             autoUnmuteRunning = false;
             return;
         }
@@ -291,23 +281,27 @@ public class MouseService extends AccessibilityService {
         dispatchTap(screenW / 2f, screenH / 2f);
         handler.postDelayed(() -> {
             if (!autoUnmuteRunning) return;
-            if (!isBrowser(fgPackage) || !wantMouse || !fgClass.contains("ChromeTabbed")) {
+            if (!isBrowser(fgPackage) || !wantMouse || fgClass.contains("FirstRun")) {
                 autoUnmuteRunning = false;
                 return;
             }
-            AccessibilityNodeInfo r = getRootInActiveWindow();
-            if (r != null) {
-                if (clickNodeByText(r, "включить звук")) {
-                    finishUnmute();
-                    return;
-                }
-                if (findNodeByText(r, "выключить звук") || findNodeByText(r, "отключить звук")) {
-                    finishUnmute();
-                    return;
-                }
-            }
+            if (handlePlayerControls()) return;
             handler.postDelayed(unmuteRunnable, 1800);
-        }, 600);
+        }, 900);
+    }
+
+    private boolean handlePlayerControls() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
+        if (clickNodeByText(root, "включить звук")) {
+            finishUnmute();
+            return true;
+        }
+        if (findNodeByText(root, "выключить звук") || findNodeByText(root, "отключить звук")) {
+            finishUnmute();
+            return true;
+        }
+        return false;
     }
 
     private void finishUnmute() {
@@ -340,11 +334,21 @@ public class MouseService extends AccessibilityService {
             boolean match = (t != null && t.toString().toLowerCase().contains(needle))
                     || (cd != null && cd.toString().toLowerCase().contains(needle));
             if (match) {
-                if (root.isClickable() && root.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                AccessibilityNodeInfo target = root;
+                AccessibilityNodeInfo p = root.getParent();
+                for (int d = 0; d < 3 && p != null; d++) {
+                    if (p.isClickable()) {
+                        target = p;
+                        break;
+                    }
+                    p = p.getParent();
+                }
+                if (target.isClickable()
+                        && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
                     return true;
                 }
                 Rect r = new Rect();
-                root.getBoundsInScreen(r);
+                target.getBoundsInScreen(r);
                 if (r.width() > 0 && r.height() > 0) {
                     dispatchTap(r.centerX(), r.centerY());
                     return true;
