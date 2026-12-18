@@ -291,7 +291,7 @@ public class MouseService extends AccessibilityService {
         fullscreenDone = false;
         fullscreenAttempts = 0;
         autoUnmuteRunning = true;
-        autoDeadline = SystemClock.uptimeMillis() + 24000L;
+        autoDeadline = SystemClock.uptimeMillis() + 36000L;
         unmutedAt = 0;
         lastCenterTap = 0;
         lastActionTime = 0;
@@ -339,7 +339,7 @@ public class MouseService extends AccessibilityService {
         if (isFullscreen(root)) {
             fullscreenDone = true;
         }
-        if (root != null && diagSnaps < 9 && now - lastSnapAt >= 2500) {
+        if (root != null && diagSnaps < 16 && now - lastSnapAt >= 2000) {
             lastSnapAt = now;
             diagSnapshot(root, now);
         }
@@ -411,7 +411,7 @@ public class MouseService extends AccessibilityService {
                 + " full=" + fullscreenDone + " fsTry=" + fullscreenAttempts
                 + " controls=" + controlsVisible + " dtCenter=" + (now - lastCenterTap));
         // показываем панель, только если её нет; не тапаем по видимой панели
-        if ((!unmutedDone || !controlsVisible) && now - lastCenterTap >= 2000) {
+        if (!controlsVisible && now - lastCenterTap >= 2000) {
             dispatchTap(screenW / 2f, screenH / 2f);
             lastCenterTap = now;
             handler.postDelayed(unmuteRunnable, 550);
