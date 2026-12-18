@@ -264,7 +264,7 @@ public class MouseService extends AccessibilityService {
         fullscreenDone = false;
         fullscreenAttempts = 0;
         autoRunning = true;
-        autoDeadline = SystemClock.uptimeMillis() + 60000L;
+        autoDeadline = SystemClock.uptimeMillis() + 75000L;
         lastActionTime = 0;
         playerSettledAt = 0;
         lastDialogRect = null;
@@ -345,12 +345,12 @@ public class MouseService extends AccessibilityService {
             }
             if (playerSettledAt == 0) playerSettledAt = now;
             // даём плееру и видео прогрузиться после появления окна
-            if (now - playerSettledAt < 2500) {
+            if (now - playerSettledAt < 8000) {
                 handler.postDelayed(autoRunnable, 500);
                 return;
             }
         }
-        if (fullscreenAttempts >= 6) {
+        if (fullscreenAttempts >= 8) {
             stopAuto();
             return;
         }
