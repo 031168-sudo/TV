@@ -48,6 +48,7 @@ public class MouseService extends AccessibilityService {
     private WindowManager.LayoutParams lp;
     private boolean mouseOn = false;
     private String fgPackage = "";
+    private String fgClass = "";
     private int screenW, screenH, size;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private int unmuteAttempts = 0;
@@ -126,6 +127,7 @@ public class MouseService extends AccessibilityService {
         String cls = c == null ? "" : c.toString();
         if (isBrowser(pkg)) {
             fgPackage = pkg;
+            fgClass = cls;
             if (cls.contains("FirstRunActivity") || cls.contains("FirstRun")) {
                 wantMouse = true;
                 enableMouse();
@@ -265,7 +267,7 @@ public class MouseService extends AccessibilityService {
     };
 
     private void tryAutoUnmute() {
-        if (!isBrowser(fgPackage) || !wantMouse) {
+        if (!isBrowser(fgPackage) || !wantMouse || !fgClass.contains("ChromeTabbed")) {
             autoUnmuteRunning = false;
             return;
         }
@@ -289,7 +291,7 @@ public class MouseService extends AccessibilityService {
         dispatchTap(screenW / 2f, screenH / 2f);
         handler.postDelayed(() -> {
             if (!autoUnmuteRunning) return;
-            if (!isBrowser(fgPackage) || !wantMouse) {
+            if (!isBrowser(fgPackage) || !wantMouse || !fgClass.contains("ChromeTabbed")) {
                 autoUnmuteRunning = false;
                 return;
             }
