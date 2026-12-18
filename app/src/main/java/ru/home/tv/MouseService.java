@@ -295,22 +295,18 @@ public class MouseService extends AccessibilityService {
         }
         if (root != null) {
             if (!unmutedDone) {
-                if (clickNodeByText(root, "включить звук")) {
+                boolean unmuted = clickNodeByText(root, "включить звук");
+                if (!unmuted && (findNodeByText(root, "выключить звук")
+                        || findNodeByText(root, "отключить звук"))) {
+                    unmuted = true;
+                }
+                if (unmuted) {
                     unmutedDone = true;
                     unmutedAt = now;
-                    lastActionTime = now;
-                    handler.postDelayed(unmuteRunnable, 800);
-                    return;
+                    lastActionTime = 0;
                 }
-                if (findNodeByText(root, "выключить звук")
-                        || findNodeByText(root, "отключить звук")) {
-                    unmutedDone = true;
-                    unmutedAt = now;
-                    lastActionTime = now;
-                    handler.postDelayed(unmuteRunnable, 400);
-                    return;
-                }
-            } else if (!fullscreenDone) {
+            }
+            if (unmutedDone && !fullscreenDone) {
                 if (findNodeByText(root, "выйти из полно")
                         || findNodeByText(root, "exit fullscreen")) {
                     fullscreenDone = true;
@@ -320,7 +316,7 @@ public class MouseService extends AccessibilityService {
                         fullscreenAttempts++;
                         lastActionTime = now;
                         tapNode(fs);
-                        handler.postDelayed(unmuteRunnable, 1300);
+                        handler.postDelayed(unmuteRunnable, 1200);
                         return;
                     }
                 }
@@ -330,7 +326,7 @@ public class MouseService extends AccessibilityService {
             finishUnmute();
             return;
         }
-        if (unmutedDone && now - unmutedAt > 25000) {
+        if (unmutedDone && now - unmutedAt > 12000) {
             finishUnmute();
             return;
         }
@@ -378,7 +374,12 @@ public class MouseService extends AccessibilityService {
             Rect r = new Rect();
             target.getBoundsInScreen(r);
             if (r.width() > 0 && r.height() > 0) {
-                dispatchTap(r.centerX(), r.centerY());
+                float tx = r.centerX();
+                float ty = r.centerY();
+                // у нижнего края кнопка может быть обрезана — жмём чуть выше
+                if (r.bottom >= screenH - 4) ty = screenH - 36;
+                if (r.right >= screenW - 4) tx = screenW - 36;
+                dispatchTap(tx, ty);
             } else if (target.isClickable()) {
                 target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
             }
