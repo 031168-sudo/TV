@@ -303,20 +303,38 @@ public class MainActivity extends Activity {
 
     // ---------- Действия с каналом ----------
 
+    private static final String[] BROWSER_PACKAGES = {
+            "com.android.chrome",
+            "com.chrome.beta",
+            "com.chrome.dev",
+            "com.chrome.canary",
+            "com.microsoft.emmx",
+            "com.brave.browser",
+            "com.brave.browser_beta",
+            "com.vivaldi.browser",
+            "com.opera.browser",
+            "com.yandex.browser",
+            "com.yandex.browser.tv",
+            "org.mozilla.firefox"
+    };
+
     private void openChannel(Channel ch) {
         Uri uri = Uri.parse(URL_BASE + ch.id);
-        Intent i = new Intent(Intent.ACTION_VIEW, uri);
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        i.setPackage("com.android.chrome");
-        try {
-            startActivity(i);
-        } catch (Exception e) {
+        Intent base = new Intent(Intent.ACTION_VIEW, uri);
+        base.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        for (String pkg : BROWSER_PACKAGES) {
+            Intent i = new Intent(base);
+            i.setPackage(pkg);
             try {
-                i.setPackage(null);
                 startActivity(i);
-            } catch (Exception e2) {
-                Toast.makeText(this, "Не найден браузер", Toast.LENGTH_LONG).show();
+                return;
+            } catch (Exception ignored) {
             }
+        }
+        try {
+            startActivity(base);
+        } catch (Exception e) {
+            Toast.makeText(this, "Не найден браузер", Toast.LENGTH_LONG).show();
         }
     }
 
