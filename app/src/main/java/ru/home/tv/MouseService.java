@@ -52,6 +52,9 @@ public class MouseService extends AccessibilityService {
     private int screenW, screenH, size;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private int unmuteAttempts = 0;
+    private int fullscreenAttempts = 0;
+    private boolean unmutedDone = false;
+    private boolean fullscreenDone = false;
     private boolean autoUnmuteRunning = false;
 
     public static void arm() {
@@ -253,6 +256,9 @@ public class MouseService extends AccessibilityService {
     private void scheduleUnmute(long delay) {
         if (!wantMouse) return;
         unmuteAttempts = 0;
+        fullscreenAttempts = 0;
+        unmutedDone = false;
+        fullscreenDone = false;
         autoUnmuteRunning = true;
         handler.removeCallbacks(unmuteRunnable);
         handler.postDelayed(unmuteRunnable, delay);
@@ -272,10 +278,18 @@ public class MouseService extends AccessibilityService {
             return;
         }
         if (handlePlayerControls()) return;
-        unmuteAttempts++;
-        if (unmuteAttempts > 35) {
-            autoUnmuteRunning = false;
-            return;
+        if (unmutedDone) {
+            fullscreenAttempts++;
+            if (fullscreenAttempts > 12) {
+                finishUnmute();
+                return;
+            }
+        } else {
+            unmuteAttempts++;
+            if (unmuteAttempts > 35) {
+                finishUnmute();
+                return;
+            }
         }
         // показываем элементы управления плеером тапом по центру видео
         dispatchTap(screenW / 2f, screenH / 2f);
@@ -293,15 +307,70 @@ public class MouseService extends AccessibilityService {
     private boolean handlePlayerControls() {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return false;
-        if (clickNodeByText(root, "включить звук")) {
-            finishUnmute();
-            return true;
+        if (!unmutedDone) {
+            if (clickNodeByText(root, "включить звук")) {
+                unmutedDone = true;
+            } else if (findNodeByText(root, "выключить звук")
+                    || findNodeByText(root, "отключить звук")) {
+                unmutedDone = true;
+            }
         }
-        if (findNodeByText(root, "выключить звук") || findNodeByText(root, "отключить звук")) {
+        if (!fullscreenDone) {
+            if (findNodeByText(root, "выйти из полноэкранного")
+                    || findNodeByText(root, "exit fullscreen")) {
+                fullscreenDone = true;
+            } else {
+                AccessibilityNodeInfo fs = findFullscreenButton(root);
+                if (fs != null) {
+                    AccessibilityNodeInfo target = fs;
+                    AccessibilityNodeInfo p = fs.getParent();
+                    for (int d = 0; d < 3 && p != null; d++) {
+                        if (p.isClickable()) {
+                            target = p;
+                            break;
+                        }
+                        p = p.getParent();
+                    }
+                    Rect r = new Rect();
+                    target.getBoundsInScreen(r);
+                    if (r.width() > 0 && r.height() > 0) {
+                        dispatchTap(r.centerX(), r.centerY());
+                        fullscreenDone = true;
+                    } else if (target.isClickable()
+                            && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                        fullscreenDone = true;
+                    }
+                }
+            }
+        }
+        if (unmutedDone && fullscreenDone) {
             finishUnmute();
             return true;
         }
         return false;
+    }
+
+    private AccessibilityNodeInfo findFullscreenButton(AccessibilityNodeInfo root) {
+        try {
+            CharSequence t = root.getText();
+            CharSequence cd = root.getContentDescription();
+            String s = ((t == null ? "" : t.toString()) + " "
+                    + (cd == null ? "" : cd.toString())).toLowerCase();
+            boolean full = s.contains("полноэкран") || s.contains("на весь экран")
+                    || s.contains("fullscreen");
+            boolean exit = s.contains("выйти") || s.contains("выход")
+                    || s.contains("закрыть") || s.contains("свернуть") || s.contains("exit");
+            if (full && !exit) return root;
+            for (int i = 0; i < root.getChildCount(); i++) {
+                AccessibilityNodeInfo ch = root.getChild(i);
+                if (ch != null) {
+                    AccessibilityNodeInfo res = findFullscreenButton(ch);
+                    if (res != null) return res;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
     private void finishUnmute() {
