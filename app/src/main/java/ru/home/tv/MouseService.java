@@ -379,7 +379,7 @@ public class MouseService extends AccessibilityService {
                     if (fs == null && !diagDumped) {
                         diagDumped = true;
                         diag("FS_NULL unmuted=" + unmutedDone + " webTop=" + webViewTop(root));
-                        dumpTree(root, 0, 0);
+                        dumpTree(root, 0, new int[]{0});
                     }
                 }
             }
