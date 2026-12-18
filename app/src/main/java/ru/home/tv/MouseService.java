@@ -61,6 +61,8 @@ public class MouseService extends AccessibilityService {
     private int fullscreenAttempts = 0;
     private long autoDeadline = 0;
     private long lastActionTime = 0;
+    private long playerSettledAt = 0;
+    private Rect lastDialogRect = null;
 
     public static void arm() {
         wantMouse = true;
@@ -264,6 +266,8 @@ public class MouseService extends AccessibilityService {
         autoRunning = true;
         autoDeadline = SystemClock.uptimeMillis() + 60000L;
         lastActionTime = 0;
+        playerSettledAt = 0;
+        lastDialogRect = null;
         handler.removeCallbacks(autoRunnable);
         handler.removeCallbacks(fullscreenTapRunnable);
         handler.postDelayed(autoRunnable, delay);
@@ -315,14 +319,38 @@ public class MouseService extends AccessibilityService {
             stopAuto();
             return;
         }
-        boolean playerReady = root != null
-                && (findNodeByText(root, "плеер") || findNodeByText(root, "прямой эфир")
-                || hasPlayerControls(root));
+        AccessibilityNodeInfo playerNode = findPlayerNode(root);
+        boolean playerReady = playerNode != null
+                || (root != null && (findNodeByText(root, "прямой эфир") || hasPlayerControls(root)));
         if (!playerReady) {
             handler.postDelayed(autoRunnable, 500);
             return;
         }
-        if (fullscreenAttempts >= 4) {
+        if (playerNode != null) {
+            Rect r = new Rect();
+            playerNode.getBoundsInScreen(r);
+            boolean normalSize = r.width() >= screenW * 0.7f && r.width() <= screenW * 1.05f
+                    && r.height() >= screenH * 0.5f && r.top <= screenH * 0.25f;
+            if (!normalSize) {
+                lastDialogRect = null;
+                playerSettledAt = 0;
+                handler.postDelayed(autoRunnable, 500);
+                return;
+            }
+            if (lastDialogRect == null || !lastDialogRect.equals(r)) {
+                lastDialogRect = new Rect(r);
+                playerSettledAt = 0;
+                handler.postDelayed(autoRunnable, 500);
+                return;
+            }
+            if (playerSettledAt == 0) playerSettledAt = now;
+            // даём плееру и видео прогрузиться после появления окна
+            if (now - playerSettledAt < 2500) {
+                handler.postDelayed(autoRunnable, 500);
+                return;
+            }
+        }
+        if (fullscreenAttempts >= 6) {
             stopAuto();
             return;
         }
@@ -380,7 +408,7 @@ public class MouseService extends AccessibilityService {
 
     private boolean hasAnyLabel(AccessibilityNodeInfo node, String[] needles) {
         try {
-            if (labelContains(node, needles) || labelContainsAny(node, needles)) return true;
+            if (labelContains(node, needles)) return true;
             for (int i = 0; i < node.getChildCount(); i++) {
                 AccessibilityNodeInfo ch = node.getChild(i);
                 if (ch != null && hasAnyLabel(ch, needles)) return true;
@@ -388,6 +416,22 @@ public class MouseService extends AccessibilityService {
         } catch (Exception ignored) {
         }
         return false;
+    }
+
+    private AccessibilityNodeInfo findPlayerNode(AccessibilityNodeInfo node) {
+        if (node == null) return null;
+        try {
+            CharSequence t = node.getText();
+            if (t != null && t.length() <= 20 && "плеер".equalsIgnoreCase(t.toString().trim())) {
+                return node;
+            }
+            for (int i = 0; i < node.getChildCount(); i++) {
+                AccessibilityNodeInfo res = findPlayerNode(node.getChild(i));
+                if (res != null) return res;
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
     private boolean labelContains(AccessibilityNodeInfo node, String needle) {
@@ -410,10 +454,6 @@ public class MouseService extends AccessibilityService {
             if (labelContains(node, n)) return true;
         }
         return false;
-    }
-
-    private boolean labelContainsAny(AccessibilityNodeInfo node, String[] needles) {
-        return labelContains(node, needles);
     }
 
     private boolean findNodeByText(AccessibilityNodeInfo root, String needle) {
