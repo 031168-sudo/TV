@@ -318,7 +318,16 @@ public class MainActivity extends Activity {
             "org.mozilla.firefox"
     };
 
+    private boolean warnedA11y = false;
+
     private void openChannel(Channel ch) {
+        MouseService.arm();
+        if (!MouseService.isEnabledInSettings(this) && !warnedA11y) {
+            warnedA11y = true;
+            Toast.makeText(this,
+                    "Для курсора включите «ТВ» в Настройки → Специальные возможности",
+                    Toast.LENGTH_LONG).show();
+        }
         Uri uri = Uri.parse(URL_BASE + ch.id);
         Intent base = new Intent(Intent.ACTION_VIEW, uri);
         base.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
