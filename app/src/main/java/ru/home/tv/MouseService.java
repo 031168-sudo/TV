@@ -60,7 +60,6 @@ public class MouseService extends AccessibilityService {
     public static void arm() {
         wantMouse = true;
         if (instance != null) {
-            instance.enableMouse();
             instance.scheduleUnmute(2000);
         }
     }
@@ -135,7 +134,6 @@ public class MouseService extends AccessibilityService {
                 wantMouse = true;
                 enableMouse();
             } else if (wantMouse) {
-                enableMouse();
                 if (cls.contains("ChromeTabbedActivity") || cls.contains("ChromeTabbed")) {
                     scheduleUnmute(1800);
                 }
@@ -316,7 +314,7 @@ public class MouseService extends AccessibilityService {
             }
         }
         if (!fullscreenDone) {
-            if (findNodeByText(root, "выйти из полноэкранного")
+            if (findNodeByText(root, "выйти из полно")
                     || findNodeByText(root, "exit fullscreen")) {
                 fullscreenDone = true;
             } else {
@@ -354,13 +352,16 @@ public class MouseService extends AccessibilityService {
         try {
             CharSequence t = root.getText();
             CharSequence cd = root.getContentDescription();
-            String s = ((t == null ? "" : t.toString()) + " "
-                    + (cd == null ? "" : cd.toString())).toLowerCase();
-            boolean full = s.contains("полноэкран") || s.contains("на весь экран")
-                    || s.contains("fullscreen");
-            boolean exit = s.contains("выйти") || s.contains("выход")
-                    || s.contains("закрыть") || s.contains("свернуть") || s.contains("exit");
-            if (full && !exit) return root;
+            boolean tSmall = t != null && t.length() <= 80;
+            boolean cdSmall = cd != null && cd.length() <= 80;
+            if ((tSmall || cdSmall) && (labelContains(root, "полноэкран")
+                    || labelContains(root, "на весь экран") || labelContains(root, "fullscreen"))) {
+                if (!labelContains(root, "выйти") && !labelContains(root, "выход")
+                        && !labelContains(root, "закрыть") && !labelContains(root, "свернуть")
+                        && !labelContains(root, "exit")) {
+                    return root;
+                }
+            }
             for (int i = 0; i < root.getChildCount(); i++) {
                 AccessibilityNodeInfo ch = root.getChild(i);
                 if (ch != null) {
@@ -381,12 +382,24 @@ public class MouseService extends AccessibilityService {
         wantMouse = false;
     }
 
+    private boolean labelContains(AccessibilityNodeInfo node, String needle) {
+        try {
+            CharSequence t = node.getText();
+            if (t != null && t.length() <= 80 && t.toString().toLowerCase().contains(needle)) {
+                return true;
+            }
+            CharSequence cd = node.getContentDescription();
+            if (cd != null && cd.length() <= 80 && cd.toString().toLowerCase().contains(needle)) {
+                return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
     private boolean findNodeByText(AccessibilityNodeInfo root, String needle) {
         try {
-            CharSequence t = root.getText();
-            if (t != null && t.toString().toLowerCase().contains(needle)) return true;
-            CharSequence cd = root.getContentDescription();
-            if (cd != null && cd.toString().toLowerCase().contains(needle)) return true;
+            if (labelContains(root, needle)) return true;
             for (int i = 0; i < root.getChildCount(); i++) {
                 AccessibilityNodeInfo ch = root.getChild(i);
                 if (ch != null && findNodeByText(ch, needle)) return true;
@@ -398,11 +411,7 @@ public class MouseService extends AccessibilityService {
 
     private boolean clickNodeByText(AccessibilityNodeInfo root, String needle) {
         try {
-            CharSequence t = root.getText();
-            CharSequence cd = root.getContentDescription();
-            boolean match = (t != null && t.toString().toLowerCase().contains(needle))
-                    || (cd != null && cd.toString().toLowerCase().contains(needle));
-            if (match) {
+            if (labelContains(root, needle)) {
                 AccessibilityNodeInfo target = root;
                 AccessibilityNodeInfo p = root.getParent();
                 for (int d = 0; d < 3 && p != null; d++) {
