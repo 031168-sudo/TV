@@ -126,7 +126,7 @@ public class MouseService extends AccessibilityService {
             } else if (wantMouse) {
                 enableMouse();
             }
-        } else if (pkg.equals(getPackageName())) {
+        } else if (pkg.equals(getPackageName()) && cls.contains("Activity")) {
             // вернулись в приложение ТВ — курсор больше не нужен
             if (mouseOn) disableMouse(false);
             wantMouse = false;
