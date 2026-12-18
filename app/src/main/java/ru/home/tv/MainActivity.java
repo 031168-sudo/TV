@@ -337,7 +337,8 @@ public class MainActivity extends Activity {
 
         if (activeCategory == CAT_FAV) {
             refreshMainList();
-            focusFirstCard();
+            if (adapter.getItemCount() > 0) focusFirstCard();
+            else focusActiveChip();
         } else {
             adapter.refreshStars();
         }
