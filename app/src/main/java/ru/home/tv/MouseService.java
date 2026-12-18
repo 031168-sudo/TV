@@ -430,7 +430,8 @@ public class MouseService extends AccessibilityService {
                 .append(" url=").append(findUrlText(root))
                 .append(" title=").append(webViewTitle(root)).append("\n");
         int[] c = new int[]{0, 0};
-        collectSnapshot(root, 0, sb, c);
+        boolean playerish = hasPlayerControls(root) || findNodeByText(root, "плеер");
+        collectSnapshot(root, 0, sb, c, playerish);
         AccessibilityNodeInfo cand = findFullscreenButton(root);
         if (cand != null) {
             Rect r = new Rect();
@@ -488,7 +489,7 @@ public class MouseService extends AccessibilityService {
             "настрой", "выйти", "эфир"
     };
 
-    private void collectSnapshot(AccessibilityNodeInfo node, int depth, StringBuilder sb, int[] c) {
+    private void collectSnapshot(AccessibilityNodeInfo node, int depth, StringBuilder sb, int[] c, boolean playerish) {
         if (node == null || depth > 25) return;
         try {
             CharSequence t = node.getText();
@@ -505,7 +506,7 @@ public class MouseService extends AccessibilityService {
             }
             Rect r = new Rect();
             node.getBoundsInScreen(r);
-            if (kw && !low.trim().isEmpty() && c[0] < 30) {
+            if (kw && !low.trim().isEmpty() && c[0] < 16) {
                 c[0]++;
                 String tt = ts.length() > 110 ? ts.substring(0, 110) + "..." : ts;
                 String dd = ds.length() > 60 ? ds.substring(0, 60) : ds;
@@ -516,7 +517,7 @@ public class MouseService extends AccessibilityService {
                         .append(" d=").append(dd).append(" @").append(r)
                         .append(" c=").append(node.isClickable() ? 1 : 0).append("\n");
             }
-            if (node.isClickable() && c[1] < 18 && r.width() > 0 && r.height() > 0
+            if (playerish && node.isClickable() && c[1] < 8 && r.width() > 0 && r.height() > 0
                     && r.width() < screenW * 0.35f && r.height() < screenH * 0.35f
                     && r.top > screenH * 0.55f) {
                 c[1]++;
@@ -527,7 +528,7 @@ public class MouseService extends AccessibilityService {
             }
             for (int i = 0; i < node.getChildCount(); i++) {
                 AccessibilityNodeInfo ch = node.getChild(i);
-                if (ch != null) collectSnapshot(ch, depth + 1, sb, c);
+                if (ch != null) collectSnapshot(ch, depth + 1, sb, c, playerish);
             }
         } catch (Exception ignored) {
         }
