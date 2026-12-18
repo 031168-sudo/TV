@@ -2,6 +2,12 @@ plugins {
     id 'com.android.application'
 }
 
+def signingKeystore = System.getenv('TV_KEYSTORE_PATH')
+def signingStorePassword = System.getenv('TV_KEYSTORE_PASSWORD')
+def signingKeyAlias = System.getenv('TV_KEY_ALIAS')
+def signingKeyPassword = System.getenv('TV_KEY_PASSWORD')
+def hasReleaseSigning = signingKeystore && signingStorePassword && signingKeyAlias && signingKeyPassword
+
 android {
     namespace 'ru.home.tv'
     compileSdk 34
@@ -14,9 +20,25 @@ android {
         versionName '1.0'
     }
 
+    signingConfigs {
+        release {
+            if (hasReleaseSigning) {
+                storeFile file(signingKeystore)
+                storeType 'PKCS12'
+                storePassword signingStorePassword
+                keyAlias signingKeyAlias
+                keyPassword signingKeyPassword
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            if (hasReleaseSigning) signingConfig signingConfigs.release
+        }
         release {
             minifyEnabled false
+            if (hasReleaseSigning) signingConfig signingConfigs.release
         }
     }
 
