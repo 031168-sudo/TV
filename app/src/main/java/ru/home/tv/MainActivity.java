@@ -221,6 +221,7 @@ public class MainActivity extends Activity {
         tv.setTextColor(colors);
         tv.setBackgroundResource(R.drawable.bg_chip);
         tv.setFocusable(true);
+        tv.setFocusableInTouchMode(true);
         tv.setClickable(true);
         int pxH = dp(18);
         int pxV = dp(8);
@@ -447,6 +448,7 @@ public class MainActivity extends Activity {
         tv.setTextColor(getResources().getColorStateList(R.color.key_text));
         tv.setBackgroundResource(R.drawable.bg_key);
         tv.setFocusable(true);
+        tv.setFocusableInTouchMode(true);
         tv.setClickable(true);
         tv.setSingleLine(true);
         tv.setOnFocusChangeListener((v, hasFocus) -> {

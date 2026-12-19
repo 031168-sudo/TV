@@ -16,8 +16,8 @@ android {
         applicationId 'ru.home.tv'
         minSdk 23
         targetSdk 28
-        versionCode 29
-        versionName '1.29-dacha'
+        versionCode 30
+        versionName '1.30-dacha'
     }
 
     signingConfigs {
