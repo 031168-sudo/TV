@@ -304,7 +304,7 @@ public class MouseService extends AccessibilityService {
                     soundDone = true;
                 } else {
                     long nowSound = SystemClock.uptimeMillis();
-                    if (soundAttempts < 4 && nowSound - lastSoundTapTime >= 2500) {
+                    if (soundAttempts < 4 && nowSound - lastSoundTapTime >= 1000) {
                         soundAttempts++;
                         lastSoundTapTime = nowSound;
                         float ux = screenW * 0.024f;
