@@ -79,14 +79,16 @@ public class ChannelAdapter extends RecyclerView.Adapter<ChannelAdapter.Holder> 
     private void bindProgram(View v, Channel ch) {
         TextView program = v.findViewById(R.id.program);
         TextView programTime = v.findViewById(R.id.programTime);
+        android.widget.ProgressBar progress = v.findViewById(R.id.progress);
         Epg.Program p = Epg.current(ch.id);
         if (p == null || p.title == null || p.title.trim().isEmpty()) {
             program.setVisibility(View.GONE);
             programTime.setVisibility(View.GONE);
+            progress.setVisibility(View.GONE);
             return;
         }
         program.setVisibility(View.VISIBLE);
-        program.setText("Сейчас: " + p.title.trim());
+        program.setText(p.title.trim());
         String rem = Epg.remaining(p);
         if (rem.isEmpty()) {
             programTime.setVisibility(View.GONE);
@@ -94,6 +96,12 @@ public class ChannelAdapter extends RecyclerView.Adapter<ChannelAdapter.Holder> 
             programTime.setVisibility(View.VISIBLE);
             programTime.setText(rem);
         }
+        long now = System.currentTimeMillis();
+        float frac = (now - p.startMs) / (float) Math.max(1L, p.endMs - p.startMs);
+        if (frac < 0f) frac = 0f;
+        if (frac > 1f) frac = 1f;
+        progress.setVisibility(View.VISIBLE);
+        progress.setProgress(Math.round(frac * 1000f));
     }
 
     public void refreshStars() {

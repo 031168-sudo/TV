@@ -81,7 +81,7 @@ public class MainActivity extends Activity {
         public void run() {
             refreshPrograms();
             Epg.ensureFresh(MainActivity.this, () -> runOnUiThread(MainActivity.this::refreshPrograms));
-            handler.postDelayed(this, 60000);
+            handler.postDelayed(this, 30000);
         }
     };
 
@@ -175,7 +175,7 @@ public class MainActivity extends Activity {
         buildKeyboard();
         selectCategory(CAT_ALL, true);
         Epg.ensureFresh(this, () -> runOnUiThread(this::refreshPrograms));
-        handler.postDelayed(epgTick, 60000);
+        handler.postDelayed(epgTick, 30000);
 
         SharedPreferences p = getSharedPreferences(HINT_PREFS, 0);
         if (!p.getBoolean(HINT_KEY, false)) {
