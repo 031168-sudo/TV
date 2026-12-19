@@ -270,7 +270,7 @@ public class MouseService extends AccessibilityService {
         fullscreenDone = false;
         fullscreenAttempts = 0;
         autoRunning = true;
-        autoDeadline = SystemClock.uptimeMillis() + 75000L;
+        autoDeadline = SystemClock.uptimeMillis() + 120000L;
         lastActionTime = 0;
         playerSettledAt = 0;
         lastDialogRect = null;
@@ -279,6 +279,7 @@ public class MouseService extends AccessibilityService {
         lastSoundTapTime = 0;
         handler.removeCallbacks(autoRunnable);
         handler.removeCallbacks(fullscreenTapRunnable);
+        handler.removeCallbacks(fullscreenUnmuteRunnable);
         handler.postDelayed(autoRunnable, delay);
     }
 
@@ -304,7 +305,7 @@ public class MouseService extends AccessibilityService {
                     soundDone = true;
                 } else {
                     long nowSound = SystemClock.uptimeMillis();
-                    if (soundAttempts < 4 && nowSound - lastSoundTapTime >= 1000) {
+                    if (soundAttempts < 8 && nowSound - lastSoundTapTime >= 1800) {
                         soundAttempts++;
                         lastSoundTapTime = nowSound;
                         float ux = screenW * 0.024f;
@@ -324,6 +325,30 @@ public class MouseService extends AccessibilityService {
             dispatchTap(tx, ty);
             fullscreenAttempts++;
             lastActionTime = SystemClock.uptimeMillis();
+            handler.postDelayed(autoRunnable, 1200);
+        }
+    };
+
+    private final Runnable fullscreenUnmuteRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!autoRunning) return;
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (!isFullscreen(root)) {
+                handler.postDelayed(autoRunnable, 300);
+                return;
+            }
+            if (isSoundActive(root)) {
+                soundDone = true;
+                stopAuto();
+                return;
+            }
+            float ux = screenW * 0.024f;
+            float uy = screenH - 38f;
+            Log.d("TV_AUTO", "fs unmute at " + ux + "," + uy + " attempt=" + (soundAttempts + 1));
+            dispatchTap(ux, uy);
+            soundAttempts++;
+            lastSoundTapTime = SystemClock.uptimeMillis();
             handler.postDelayed(autoRunnable, 1200);
         }
     };
@@ -351,7 +376,22 @@ public class MouseService extends AccessibilityService {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (isFullscreen(root)) {
             fullscreenDone = true;
-            stopAuto();
+            if (isSoundActive(root)) {
+                soundDone = true;
+                stopAuto();
+                return;
+            }
+            if (soundDone || soundAttempts >= 8) {
+                stopAuto();
+                return;
+            }
+            if (now - lastSoundTapTime < 2500) {
+                handler.postDelayed(autoRunnable, 400);
+                return;
+            }
+            // Полный экран уже есть, но звук не активен: показываем панель и жмём звук
+            dispatchTap(screenW * 0.25f, screenH * 0.30f);
+            handler.postDelayed(fullscreenUnmuteRunnable, 550);
             return;
         }
         AccessibilityNodeInfo playerNode = findPlayerNode(root);
@@ -405,6 +445,7 @@ public class MouseService extends AccessibilityService {
         autoRequested = false;
         handler.removeCallbacks(autoRunnable);
         handler.removeCallbacks(fullscreenTapRunnable);
+        handler.removeCallbacks(fullscreenUnmuteRunnable);
         disableMouse(false);
         wantMouse = false;
     }
