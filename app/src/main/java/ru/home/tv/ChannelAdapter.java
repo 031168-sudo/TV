@@ -65,6 +65,37 @@ public class ChannelAdapter extends RecyclerView.Adapter<ChannelAdapter.Holder> 
         notifyDataSetChanged();
     }
 
+    public void refreshPrograms() {
+        if (recyclerView == null) return;
+        for (int i = 0; i < recyclerView.getChildCount(); i++) {
+            View child = recyclerView.getChildAt(i);
+            int pos = recyclerView.getChildAdapterPosition(child);
+            if (pos >= 0 && pos < items.size()) {
+                bindProgram(child, items.get(pos));
+            }
+        }
+    }
+
+    private void bindProgram(View v, Channel ch) {
+        TextView program = v.findViewById(R.id.program);
+        TextView programTime = v.findViewById(R.id.programTime);
+        Epg.Program p = Epg.current(ch.id);
+        if (p == null || p.title == null || p.title.trim().isEmpty()) {
+            program.setVisibility(View.GONE);
+            programTime.setVisibility(View.GONE);
+            return;
+        }
+        program.setVisibility(View.VISIBLE);
+        program.setText("Сейчас: " + p.title.trim());
+        String rem = Epg.remaining(p);
+        if (rem.isEmpty()) {
+            programTime.setVisibility(View.GONE);
+        } else {
+            programTime.setVisibility(View.VISIBLE);
+            programTime.setText(rem);
+        }
+    }
+
     public void refreshStars() {
         if (recyclerView == null) return;
         for (int i = 0; i < recyclerView.getChildCount(); i++) {
@@ -105,6 +136,7 @@ public class ChannelAdapter extends RecyclerView.Adapter<ChannelAdapter.Holder> 
     public void onBindViewHolder(@NonNull final Holder h, int position) {
         final Channel ch = items.get(position);
         h.title.setText(ch.title);
+        bindProgram(h.itemView, ch);
         h.star.setVisibility(favorites.contains(ch.id) ? View.VISIBLE : View.GONE);
         h.logo.setTag(ch.id);
 

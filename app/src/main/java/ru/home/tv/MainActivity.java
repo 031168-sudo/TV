@@ -76,6 +76,14 @@ public class MainActivity extends Activity {
     private boolean searchMode = false;
     private String searchQuery = "";
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable epgTick = new Runnable() {
+        @Override
+        public void run() {
+            refreshPrograms();
+            Epg.ensureFresh(MainActivity.this, () -> runOnUiThread(MainActivity.this::refreshPrograms));
+            handler.postDelayed(this, 60000);
+        }
+    };
 
     private static class Chip {
         final int code;
@@ -166,6 +174,8 @@ public class MainActivity extends Activity {
         buildChips();
         buildKeyboard();
         selectCategory(CAT_ALL, true);
+        Epg.ensureFresh(this, () -> runOnUiThread(this::refreshPrograms));
+        handler.postDelayed(epgTick, 60000);
 
         SharedPreferences p = getSharedPreferences(HINT_PREFS, 0);
         if (!p.getBoolean(HINT_KEY, false)) {
@@ -174,6 +184,17 @@ public class MainActivity extends Activity {
                     "Стрелки — выбор, OK — смотреть, Меню (или удержание OK) — в избранное",
                     Toast.LENGTH_LONG).show();
         }
+    }
+
+    private void refreshPrograms() {
+        if (adapter != null) adapter.refreshPrograms();
+        if (searchAdapter != null) searchAdapter.refreshPrograms();
+    }
+
+    @Override
+    protected void onDestroy() {
+        handler.removeCallbacks(epgTick);
+        super.onDestroy();
     }
 
     // ---------- Категории и список каналов ----------
