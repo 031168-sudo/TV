@@ -7,6 +7,7 @@ import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -63,6 +64,10 @@ public class MouseService extends AccessibilityService {
     private long lastActionTime = 0;
     private long playerSettledAt = 0;
     private Rect lastDialogRect = null;
+    private AudioManager audioManager;
+    private boolean soundDone = false;
+    private int soundAttempts = 0;
+    private long lastSoundTapTime = 0;
 
     public static void arm() {
         wantMouse = true;
@@ -88,6 +93,7 @@ public class MouseService extends AccessibilityService {
         super.onServiceConnected();
         instance = this;
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
         screenW = getResources().getDisplayMetrics().widthPixels;
         screenH = getResources().getDisplayMetrics().heightPixels;
         size = dp(36);
@@ -268,6 +274,9 @@ public class MouseService extends AccessibilityService {
         lastActionTime = 0;
         playerSettledAt = 0;
         lastDialogRect = null;
+        soundDone = false;
+        soundAttempts = 0;
+        lastSoundTapTime = 0;
         handler.removeCallbacks(autoRunnable);
         handler.removeCallbacks(fullscreenTapRunnable);
         handler.postDelayed(autoRunnable, delay);
@@ -290,6 +299,23 @@ public class MouseService extends AccessibilityService {
                 stopAuto();
                 return;
             }
+            if (!soundDone) {
+                if (isSoundActive(root)) {
+                    soundDone = true;
+                } else {
+                    long nowSound = SystemClock.uptimeMillis();
+                    if (soundAttempts < 4 && nowSound - lastSoundTapTime >= 2500) {
+                        soundAttempts++;
+                        lastSoundTapTime = nowSound;
+                        float ux = screenW * 0.024f;
+                        float uy = screenH - 38f;
+                        Log.d("TV_AUTO", "tap unmute at " + ux + "," + uy + " attempt=" + soundAttempts);
+                        dispatchTap(ux, uy);
+                        handler.postDelayed(fullscreenTapRunnable, 420);
+                        return;
+                    }
+                }
+            }
             // Кнопка полного экрана в правом нижнем углу панели плеера
             // (проверено для 1920x1080 на Chrome 138 и на мобильной раскладке Chrome 110)
             float tx = screenW - 46f;
@@ -301,6 +327,15 @@ public class MouseService extends AccessibilityService {
             handler.postDelayed(autoRunnable, 1200);
         }
     };
+
+    private boolean isSoundActive(AccessibilityNodeInfo root) {
+        try {
+            if (audioManager != null && audioManager.isMusicActive()) return true;
+        } catch (Exception ignored) {
+        }
+        return root != null && (findNodeByText(root, "выключить звук")
+                || findNodeByText(root, "отключить звук"));
+    }
 
     private void tryAutoFullscreen() {
         if (!autoRunning) return;
