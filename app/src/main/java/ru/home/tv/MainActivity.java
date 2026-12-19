@@ -199,15 +199,6 @@ public class MainActivity extends Activity {
 
     private boolean initialFocusDone = false;
 
-    @Override
-    public void onWindowFocusChanged(boolean hasFocus) {
-        super.onWindowFocusChanged(hasFocus);
-        if (hasFocus && !initialFocusDone) {
-            initialFocusDone = true;
-            chipsContainer.post(this::focusActiveChip);
-        }
-    }
-
     // ---------- Категории и список каналов ----------
 
     private void buildChips() {
@@ -584,7 +575,13 @@ public class MainActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) hideSystemUi();
+        if (hasFocus) {
+            hideSystemUi();
+            if (!initialFocusDone) {
+                initialFocusDone = true;
+                chipsContainer.post(this::focusActiveChip);
+            }
+        }
     }
 
     private int dp(int v) {
