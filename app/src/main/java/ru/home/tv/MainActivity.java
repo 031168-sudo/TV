@@ -76,6 +76,14 @@ public class MainActivity extends Activity {
     private boolean searchMode = false;
     private String searchQuery = "";
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable epgTick = new Runnable() {
+        @Override
+        public void run() {
+            refreshPrograms();
+            Epg.ensureFresh(MainActivity.this, () -> runOnUiThread(MainActivity.this::refreshPrograms));
+            handler.postDelayed(this, 30000);
+        }
+    };
 
     private static class Chip {
         final int code;
@@ -165,7 +173,9 @@ public class MainActivity extends Activity {
 
         buildChips();
         buildKeyboard();
-        selectCategory(CAT_ALL, true);
+        selectCategory(CAT_FAV, false);
+        Epg.ensureFresh(this, () -> runOnUiThread(this::refreshPrograms));
+        handler.postDelayed(epgTick, 30000);
 
         SharedPreferences p = getSharedPreferences(HINT_PREFS, 0);
         if (!p.getBoolean(HINT_KEY, false)) {
@@ -175,6 +185,19 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_LONG).show();
         }
     }
+
+    private void refreshPrograms() {
+        if (adapter != null) adapter.refreshPrograms();
+        if (searchAdapter != null) searchAdapter.refreshPrograms();
+    }
+
+    @Override
+    protected void onDestroy() {
+        handler.removeCallbacks(epgTick);
+        super.onDestroy();
+    }
+
+    private boolean initialFocusDone = false;
 
     // ---------- Категории и список каналов ----------
 
@@ -198,6 +221,7 @@ public class MainActivity extends Activity {
         tv.setTextColor(colors);
         tv.setBackgroundResource(R.drawable.bg_chip);
         tv.setFocusable(true);
+        tv.setFocusableInTouchMode(true);
         tv.setClickable(true);
         int pxH = dp(18);
         int pxV = dp(8);
@@ -424,6 +448,7 @@ public class MainActivity extends Activity {
         tv.setTextColor(getResources().getColorStateList(R.color.key_text));
         tv.setBackgroundResource(R.drawable.bg_key);
         tv.setFocusable(true);
+        tv.setFocusableInTouchMode(true);
         tv.setClickable(true);
         tv.setSingleLine(true);
         tv.setOnFocusChangeListener((v, hasFocus) -> {
@@ -552,7 +577,13 @@ public class MainActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) hideSystemUi();
+        if (hasFocus) {
+            hideSystemUi();
+            if (!initialFocusDone) {
+                initialFocusDone = true;
+                chipsContainer.post(this::focusActiveChip);
+            }
+        }
     }
 
     private int dp(int v) {
