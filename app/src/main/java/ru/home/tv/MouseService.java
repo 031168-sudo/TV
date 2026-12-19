@@ -7,7 +7,10 @@ import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
 import android.media.AudioManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -68,11 +71,18 @@ public class MouseService extends AccessibilityService {
     private boolean soundDone = false;
     private int soundAttempts = 0;
     private long lastSoundTapTime = 0;
+    private boolean playbackArmed = false;
+    private boolean playbackActive = false;
+    private AudioFocusRequest focusRequest;
+    private boolean holdingFocus = false;
+    private final AudioManager.OnAudioFocusChangeListener focusListener = change -> {};
 
     public static void arm() {
         wantMouse = true;
         autoRequested = true;
         if (instance != null) {
+            instance.playbackArmed = true;
+            instance.playbackActive = false;
             instance.scheduleAuto(1500);
         }
     }
@@ -148,14 +158,26 @@ public class MouseService extends AccessibilityService {
             if (cls.contains("FirstRunActivity") || cls.contains("FirstRun")) {
                 wantMouse = true;
                 enableMouse();
-            } else if (autoRequested && !autoRunning
-                    && (cls.contains("ChromeTabbedActivity") || cls.contains("ChromeTabbed"))) {
-                scheduleAuto(1500);
+            } else if (cls.contains("ChromeTabbedActivity") || cls.contains("ChromeTabbed")) {
+                if (playbackArmed) {
+                    playbackActive = true;
+                }
+                if (autoRequested && !autoRunning) {
+                    scheduleAuto(1500);
+                }
             }
         } else if (pkg.equals(getPackageName()) && cls.contains("Activity")) {
+            if (playbackActive) pausePlayback();
+            playbackArmed = false;
             stopAuto();
             if (mouseOn) disableMouse(false);
             wantMouse = false;
+        } else if (playbackActive && !pkg.isEmpty() && !pkg.equals("com.android.systemui")
+                && cls.contains("Activity")) {
+            // Ушли на домашний экран или в другое приложение — останавливаем вещание
+            pausePlayback();
+            playbackActive = false;
+            playbackArmed = false;
         }
     }
 
@@ -438,6 +460,55 @@ public class MouseService extends AccessibilityService {
         lastActionTime = now;
         dispatchTap(screenW * 0.25f, screenH * 0.30f);
         handler.postDelayed(fullscreenTapRunnable, 550);
+    }
+
+    private void pausePlayback() {
+        try {
+            if (audioManager == null) return;
+            if (Build.VERSION.SDK_INT >= 26) {
+                if (focusRequest == null) {
+                    focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                            .setAudioAttributes(new AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                                    .build())
+                            .setOnAudioFocusChangeListener(focusListener)
+                            .build();
+                }
+                audioManager.requestAudioFocus(focusRequest);
+            } else {
+                audioManager.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC,
+                        AudioManager.AUDIOFOCUS_GAIN);
+            }
+            holdingFocus = true;
+            Log.d("TV_AUTO", "pausePlayback: audio focus requested");
+        } catch (Exception e) {
+            Log.d("TV_AUTO", "pausePlayback focus err: " + e);
+        }
+        try {
+            long now = SystemClock.uptimeMillis();
+            audioManager.dispatchMediaKeyEvent(new KeyEvent(now, now,
+                    KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE, 0));
+            audioManager.dispatchMediaKeyEvent(new KeyEvent(now, now,
+                    KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE, 0));
+            Log.d("TV_AUTO", "pausePlayback: media pause sent");
+        } catch (Exception e) {
+            Log.d("TV_AUTO", "pausePlayback media key err: " + e);
+        }
+        handler.postDelayed(this::releaseFocus, 1200);
+    }
+
+    private void releaseFocus() {
+        if (!holdingFocus || audioManager == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= 26 && focusRequest != null) {
+                audioManager.abandonAudioFocusRequest(focusRequest);
+            } else {
+                audioManager.abandonAudioFocus(focusListener);
+            }
+        } catch (Exception ignored) {
+        }
+        holdingFocus = false;
     }
 
     private void stopAuto() {
