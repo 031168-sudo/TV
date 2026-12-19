@@ -174,7 +174,6 @@ public class MainActivity extends Activity {
         buildChips();
         buildKeyboard();
         selectCategory(CAT_FAV, false);
-        chipsContainer.post(this::focusActiveChip);
         Epg.ensureFresh(this, () -> runOnUiThread(this::refreshPrograms));
         handler.postDelayed(epgTick, 30000);
 
@@ -196,6 +195,17 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         handler.removeCallbacks(epgTick);
         super.onDestroy();
+    }
+
+    private boolean initialFocusDone = false;
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && !initialFocusDone) {
+            initialFocusDone = true;
+            chipsContainer.post(this::focusActiveChip);
+        }
     }
 
     // ---------- Категории и список каналов ----------
