@@ -173,7 +173,8 @@ public class MainActivity extends Activity {
 
         buildChips();
         buildKeyboard();
-        selectCategory(CAT_ALL, true);
+        selectCategory(CAT_FAV, false);
+        chipsContainer.post(this::focusActiveChip);
         Epg.ensureFresh(this, () -> runOnUiThread(this::refreshPrograms));
         handler.postDelayed(epgTick, 30000);
 
