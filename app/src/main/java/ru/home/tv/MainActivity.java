@@ -7,6 +7,7 @@ import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.Browser;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
@@ -355,6 +356,9 @@ public class MainActivity extends Activity {
         Uri uri = Uri.parse(URL_BASE + ch.id);
         Intent base = new Intent(Intent.ACTION_VIEW, uri);
         base.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        // Чтобы Chrome открывал новые каналы в одной и той же своей вкладке,
+        // а не плодил вкладку на каждый канал.
+        base.putExtra(Browser.EXTRA_APPLICATION_ID, getPackageName());
         for (String pkg : BROWSER_PACKAGES) {
             Intent i = new Intent(base);
             i.setPackage(pkg);
