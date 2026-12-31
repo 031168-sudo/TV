@@ -368,7 +368,7 @@ public class MouseService extends AccessibilityService {
             if (musicActive || uiUnmuted) {
                 soundDone = true;
                 Log.d("TV_AUTO", "sound active");
-                nextStage(3, 4000);
+                nextStage(3, 4500);
                 return;
             }
             if (soundAttempts < MAX_SOUND_ATTEMPTS && now - lastSoundAttemptAt >= 2500) {
@@ -394,10 +394,9 @@ public class MouseService extends AccessibilityService {
         }
 
         if (autoStage == 3) {
-            // панель плеера должна была спрятаться — показываем её одним тапом
+            // панель плеера уже спряталась — показываем её одним тапом
             Log.d("TV_AUTO", "show controls for pause");
             dispatchTap(screenW * 0.25f, screenH * 0.30f);
-            pausingAttempts++;
             nextStage(4, 650);
             return;
         }
@@ -405,67 +404,27 @@ public class MouseService extends AccessibilityService {
         if (autoStage == 4) {
             Log.d("TV_AUTO", "pause tap");
             dispatchTap(screenW / 2f, screenH / 2f + dp(28));
-            nextStage(5, 1200);
+            nextStage(5, 1300);
             return;
         }
 
         if (autoStage == 5) {
-            if (musicActive) {
-                if (pausingAttempts < 3) {
-                    Log.d("TV_AUTO", "pause retry");
-                    nextStage(3, 3500);
-                } else {
-                    Log.d("TV_AUTO", "pause failed");
-                    stopAuto();
-                }
-                return;
-            }
-            Log.d("TV_AUTO", "paused");
-            nextStage(6, 400);
+            Log.d("TV_AUTO", "fullscreen tap");
+            dispatchTap(screenW - 56f, screenH - 48f);
+            nextStage(6, 1700);
             return;
         }
 
         if (autoStage == 6) {
-            Log.d("TV_AUTO", "fullscreen tap");
-            dispatchTap(screenW - 56f, screenH - 48f);
-            nextStage(7, 1500);
+            Log.d("TV_AUTO", "resume tap");
+            dispatchTap(screenW / 2f, screenH / 2f);
+            nextStage(7, 1200);
             return;
         }
 
         if (autoStage == 7) {
-            Log.d("TV_AUTO", "resume tap");
-            dispatchTap(screenW / 2f, screenH / 2f);
-            resumeAttempts++;
-            nextStage(8, 900);
-            return;
-        }
-
-        if (autoStage == 8) {
-            if (musicActive) {
-                Log.d("TV_AUTO", "resumed, sound active");
-                stopAuto();
-                return;
-            }
-            if (now - stageTime < 9000) {
-                handler.postDelayed(autoRunnable, 400);
-                return;
-            }
-            if (resumeAttempts < 2) {
-                Log.d("TV_AUTO", "resume retry");
-                dispatchTap(screenW * 0.25f, screenH * 0.30f);
-                nextStage(9, 600);
-            } else {
-                Log.d("TV_AUTO", "resume failed");
-                stopAuto();
-            }
-            return;
-        }
-
-        if (autoStage == 9) {
-            Log.d("TV_AUTO", "resume tap retry");
-            dispatchTap(screenW / 2f, screenH / 2f);
-            resumeAttempts++;
-            nextStage(8, 900);
+            Log.d("TV_AUTO", "done");
+            stopAuto();
             return;
         }
 
