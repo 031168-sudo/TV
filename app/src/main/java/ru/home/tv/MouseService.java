@@ -60,17 +60,22 @@ public class MouseService extends AccessibilityService {
     private int screenW, screenH, size;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
+    private static final long PLAYER_SETTLE_MS = 8000L;
+    private static final long STABILITY_AFTER_SOUND_MS = 3500L;
+    private static final int MAX_SOUND_ATTEMPTS = 10;
+    private static final long AUTO_MAX_MS = 180000L;
+
     private boolean autoRunning = false;
     private boolean fullscreenDone = false;
-    private int fullscreenAttempts = 0;
-    private long autoDeadline = 0;
-    private long lastActionTime = 0;
-    private long playerSettledAt = 0;
-    private Rect lastDialogRect = null;
-    private AudioManager audioManager;
     private boolean soundDone = false;
     private int soundAttempts = 0;
-    private long lastSoundTapTime = 0;
+    private int autoGen = 0;
+    private long autoDeadline = 0;
+    private long playerSeenAt = 0;
+    private long settleUntil = 0;
+    private long soundStartedAt = 0;
+    private long lastSoundAttemptAt = 0;
+    private AudioManager audioManager;
     private boolean playbackArmed = false;
     private boolean playbackActive = false;
     private AudioFocusRequest focusRequest;
@@ -289,19 +294,17 @@ public class MouseService extends AccessibilityService {
 
     private void scheduleAuto(long delay) {
         if (!wantMouse) return;
+        autoGen++;
         fullscreenDone = false;
-        fullscreenAttempts = 0;
-        autoRunning = true;
-        autoDeadline = SystemClock.uptimeMillis() + 120000L;
-        lastActionTime = 0;
-        playerSettledAt = 0;
-        lastDialogRect = null;
         soundDone = false;
         soundAttempts = 0;
-        lastSoundTapTime = 0;
+        autoRunning = true;
+        autoDeadline = SystemClock.uptimeMillis() + AUTO_MAX_MS;
+        playerSeenAt = 0;
+        settleUntil = 0;
+        soundStartedAt = 0;
+        lastSoundAttemptAt = 0;
         handler.removeCallbacks(autoRunnable);
-        handler.removeCallbacks(fullscreenTapRunnable);
-        handler.removeCallbacks(fullscreenUnmuteRunnable);
         handler.postDelayed(autoRunnable, delay);
     }
 
@@ -311,78 +314,6 @@ public class MouseService extends AccessibilityService {
             tryAutoFullscreen();
         }
     };
-
-    private final Runnable fullscreenTapRunnable = new Runnable() {
-        @Override
-        public void run() {
-            if (!autoRunning) return;
-            AccessibilityNodeInfo root = getRootInActiveWindow();
-            if (isFullscreen(root)) {
-                fullscreenDone = true;
-                stopAuto();
-                return;
-            }
-            if (!soundDone) {
-                if (isSoundActive(root)) {
-                    soundDone = true;
-                } else {
-                    long nowSound = SystemClock.uptimeMillis();
-                    if (soundAttempts < 8 && nowSound - lastSoundTapTime >= 1800) {
-                        soundAttempts++;
-                        lastSoundTapTime = nowSound;
-                        float ux = screenW * 0.024f;
-                        float uy = screenH - 38f;
-                        Log.d("TV_AUTO", "tap unmute at " + ux + "," + uy + " attempt=" + soundAttempts);
-                        dispatchTap(ux, uy);
-                        handler.postDelayed(fullscreenTapRunnable, 420);
-                        return;
-                    }
-                }
-            }
-            // Кнопка полного экрана в правом нижнем углу панели плеера
-            // (проверено для 1920x1080 на Chrome 138 и на мобильной раскладке Chrome 110)
-            float tx = screenW - 46f;
-            float ty = screenH - 38f;
-            Log.d("TV_AUTO", "tap fullscreen at " + tx + "," + ty + " attempt=" + (fullscreenAttempts + 1));
-            dispatchTap(tx, ty);
-            fullscreenAttempts++;
-            lastActionTime = SystemClock.uptimeMillis();
-            handler.postDelayed(autoRunnable, 1200);
-        }
-    };
-
-    private final Runnable fullscreenUnmuteRunnable = new Runnable() {
-        @Override
-        public void run() {
-            if (!autoRunning) return;
-            AccessibilityNodeInfo root = getRootInActiveWindow();
-            if (!isFullscreen(root)) {
-                handler.postDelayed(autoRunnable, 300);
-                return;
-            }
-            if (isSoundActive(root)) {
-                soundDone = true;
-                stopAuto();
-                return;
-            }
-            float ux = screenW * 0.024f;
-            float uy = screenH - 38f;
-            Log.d("TV_AUTO", "fs unmute at " + ux + "," + uy + " attempt=" + (soundAttempts + 1));
-            dispatchTap(ux, uy);
-            soundAttempts++;
-            lastSoundTapTime = SystemClock.uptimeMillis();
-            handler.postDelayed(autoRunnable, 1200);
-        }
-    };
-
-    private boolean isSoundActive(AccessibilityNodeInfo root) {
-        try {
-            if (audioManager != null && audioManager.isMusicActive()) return true;
-        } catch (Exception ignored) {
-        }
-        return root != null && (findNodeByText(root, "выключить звук")
-                || findNodeByText(root, "отключить звук"));
-    }
 
     private void tryAutoFullscreen() {
         if (!autoRunning) return;
@@ -396,70 +327,86 @@ public class MouseService extends AccessibilityService {
             return;
         }
         AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (isFullscreen(root)) {
-            fullscreenDone = true;
-            if (isSoundActive(root)) {
-                soundDone = true;
-                stopAuto();
-                return;
+        boolean playerVisible = root != null && (findNodeByText(root, "прямой эфир")
+                || hasPlayerControls(root) || findPlayerNode(root) != null);
+        if (playerSeenAt == 0) {
+            if (playerVisible) {
+                playerSeenAt = now;
+                settleUntil = now + PLAYER_SETTLE_MS;
+                Log.d("TV_AUTO", "player visible, wait " + PLAYER_SETTLE_MS);
             }
-            if (soundDone || soundAttempts >= 8) {
-                stopAuto();
-                return;
-            }
-            if (now - lastSoundTapTime < 2500) {
-                handler.postDelayed(autoRunnable, 400);
-                return;
-            }
-            // Полный экран уже есть, но звук не активен: показываем панель и жмём звук
-            dispatchTap(screenW * 0.25f, screenH * 0.30f);
-            handler.postDelayed(fullscreenUnmuteRunnable, 550);
+            handler.postDelayed(autoRunnable, 700);
             return;
         }
-        AccessibilityNodeInfo playerNode = findPlayerNode(root);
-        boolean playerReady = playerNode != null
-                || (root != null && (findNodeByText(root, "прямой эфир") || hasPlayerControls(root)));
-        if (!playerReady) {
+        if (now < settleUntil) {
             handler.postDelayed(autoRunnable, 500);
             return;
         }
-        if (playerNode != null) {
-            Rect r = new Rect();
-            playerNode.getBoundsInScreen(r);
-            boolean normalSize = r.width() >= screenW * 0.7f && r.width() <= screenW * 1.05f
-                    && r.height() >= screenH * 0.5f && r.top <= screenH * 0.25f;
-            if (!normalSize) {
-                lastDialogRect = null;
-                playerSettledAt = 0;
-                handler.postDelayed(autoRunnable, 500);
+        if (!soundDone) {
+            boolean musicActive = audioManager != null && audioManager.isMusicActive();
+            boolean uiUnmuted = root != null && (findNodeByText(root, "выключить звук")
+                    || findNodeByText(root, "отключить звук"));
+            if (musicActive || uiUnmuted) {
+                soundDone = true;
+                soundStartedAt = now;
+                Log.d("TV_AUTO", "sound active");
+                handler.postDelayed(autoRunnable, 300);
                 return;
             }
-            if (lastDialogRect == null || !lastDialogRect.equals(r)) {
-                lastDialogRect = new Rect(r);
-                playerSettledAt = 0;
-                handler.postDelayed(autoRunnable, 500);
-                return;
+            if (soundAttempts < MAX_SOUND_ATTEMPTS && now - lastSoundAttemptAt >= 2500) {
+                soundAttempts++;
+                lastSoundAttemptAt = now;
+                final int gen = autoGen;
+                Log.d("TV_AUTO", "unmute attempt " + soundAttempts);
+                dispatchTap(screenW * 0.25f, screenH * 0.30f);
+                handler.postDelayed(() -> {
+                    if (!autoRunning || gen != autoGen) return;
+                    AccessibilityNodeInfo r = getRootInActiveWindow();
+                    AccessibilityNodeInfo unmute = findNodeByLabel(r, "включить звук");
+                    if (unmute != null) {
+                        Log.d("TV_AUTO", "unmute by node");
+                        tapNode(unmute);
+                    } else {
+                        dispatchTap(screenW * 0.024f, screenH - 38f);
+                    }
+                }, 550);
             }
-            if (playerSettledAt == 0) playerSettledAt = now;
-            // даём плееру и видео прогрузиться после появления окна
-            if (now - playerSettledAt < 8000) {
-                handler.postDelayed(autoRunnable, 500);
-                return;
-            }
+            handler.postDelayed(autoRunnable, 900);
+            return;
         }
-        if (fullscreenAttempts >= 8) {
+        if (now - soundStartedAt < STABILITY_AFTER_SOUND_MS) {
+            handler.postDelayed(autoRunnable, 500);
+            return;
+        }
+        if (fullscreenDone) {
             stopAuto();
             return;
         }
-        if (now - lastActionTime < 1100) {
-            handler.postDelayed(autoRunnable, 300);
+        fullscreenDone = true;
+        boolean alreadyFullscreen = root != null && (findNodeByText(root, "выйти из полно")
+                || findNodeByText(root, "exit fullscreen"));
+        if (alreadyFullscreen) {
+            Log.d("TV_AUTO", "fullscreen already active");
+            stopAuto();
             return;
         }
-        // Показываем панель плеера безопасным тапом по видео (не по центру,
-        // чтобы не нажать паузу), затем через 550 мс жмём кнопку полного экрана.
-        lastActionTime = now;
+        final int gen = autoGen;
+        Log.d("TV_AUTO", "fullscreen once");
         dispatchTap(screenW * 0.25f, screenH * 0.30f);
-        handler.postDelayed(fullscreenTapRunnable, 550);
+        handler.postDelayed(() -> {
+            if (!autoRunning || gen != autoGen) return;
+            AccessibilityNodeInfo r = getRootInActiveWindow();
+            AccessibilityNodeInfo fs = findFullscreenEnterNode(r);
+            if (fs != null) {
+                Log.d("TV_AUTO", "fullscreen by node");
+                tapNode(fs);
+            } else {
+                dispatchTap(screenW - 46f, screenH - 38f);
+            }
+            handler.postDelayed(() -> {
+                if (gen == autoGen) stopAuto();
+            }, 300);
+        }, 550);
     }
 
     private void pausePlayback() {
@@ -514,11 +461,79 @@ public class MouseService extends AccessibilityService {
     private void stopAuto() {
         autoRunning = false;
         autoRequested = false;
+        autoGen++;
         handler.removeCallbacks(autoRunnable);
-        handler.removeCallbacks(fullscreenTapRunnable);
-        handler.removeCallbacks(fullscreenUnmuteRunnable);
         disableMouse(false);
         wantMouse = false;
+    }
+
+    private AccessibilityNodeInfo findNodeByLabel(AccessibilityNodeInfo root, String needle) {
+        if (root == null) return null;
+        try {
+            if (labelContains(root, needle)) return root;
+            for (int i = 0; i < root.getChildCount(); i++) {
+                AccessibilityNodeInfo ch = root.getChild(i);
+                if (ch != null) {
+                    AccessibilityNodeInfo res = findNodeByLabel(ch, needle);
+                    if (res != null) return res;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private AccessibilityNodeInfo findFullscreenEnterNode(AccessibilityNodeInfo root) {
+        if (root == null) return null;
+        try {
+            boolean full = labelContains(root, "полноэкран")
+                    || labelContains(root, "полный экран")
+                    || labelContains(root, "fullscreen")
+                    || labelContains(root, "full screen");
+            boolean exit = labelContains(root, "выйти") || labelContains(root, "выход")
+                    || labelContains(root, "свернуть") || labelContains(root, "уменьшить")
+                    || labelContains(root, "exit");
+            if (full && !exit) return root;
+            for (int i = 0; i < root.getChildCount(); i++) {
+                AccessibilityNodeInfo ch = root.getChild(i);
+                if (ch != null) {
+                    AccessibilityNodeInfo res = findFullscreenEnterNode(ch);
+                    if (res != null) return res;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private void tapNode(AccessibilityNodeInfo node) {
+        try {
+            Rect r = new Rect();
+            node.getBoundsInScreen(r);
+            if (r.width() > 0 && r.height() > 0) {
+                float tx = r.centerX();
+                float ty = r.centerY();
+                if (r.bottom >= screenH - 4) ty = screenH - 36;
+                if (r.right >= screenW - 4) tx = screenW - 36;
+                dispatchTap(tx, ty);
+                return;
+            }
+            AccessibilityNodeInfo target = node;
+            if (!target.isClickable()) {
+                AccessibilityNodeInfo p = node.getParent();
+                for (int d = 0; d < 3 && p != null; d++) {
+                    if (p.isClickable()) {
+                        target = p;
+                        break;
+                    }
+                    p = p.getParent();
+                }
+            }
+            if (target.isClickable()) {
+                target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private boolean isFullscreen(AccessibilityNodeInfo root) {
