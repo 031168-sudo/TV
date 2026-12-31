@@ -60,21 +60,24 @@ public class MouseService extends AccessibilityService {
     private int screenW, screenH, size;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
-    private static final long FULLSCREEN_SHOW_MS = 3000L;
-    private static final long FULLSCREEN_TAP_MS = 3600L;
     private static final long UNMUTE_START_MS = 9000L;
     private static final int MAX_SOUND_ATTEMPTS = 10;
-    private static final long AUTO_MAX_MS = 180000L;
+    private static final long AUTO_MAX_MS = 240000L;
 
+    // 0 — ждём плеер, 1 — ждём старт, 2 — включаем звук (он же признак воспроизведения),
+    // 3 — ждём, пока панель плеера спрячется, 4 — показываем панель, 5 — пауза,
+    // 6 — проверяем паузу, 7 — полный экран, 8 — возвращаем воспроизведение.
+    private int autoStage = 0;
     private boolean autoRunning = false;
-    private boolean fullscreenDone = false;
     private boolean soundDone = false;
-    private boolean controlsShownEarly = false;
     private int soundAttempts = 0;
+    private int pausingAttempts = 0;
+    private int resumeAttempts = 0;
     private int autoGen = 0;
     private long autoDeadline = 0;
     private long playerSeenAt = 0;
     private long lastSoundAttemptAt = 0;
+    private long stageTime = 0;
     private AudioManager audioManager;
     private boolean playbackArmed = false;
     private boolean playbackActive = false;
@@ -295,14 +298,16 @@ public class MouseService extends AccessibilityService {
     private void scheduleAuto(long delay) {
         if (!wantMouse) return;
         autoGen++;
-        fullscreenDone = false;
+        autoStage = 0;
         soundDone = false;
-        controlsShownEarly = false;
         soundAttempts = 0;
+        pausingAttempts = 0;
+        resumeAttempts = 0;
         autoRunning = true;
         autoDeadline = SystemClock.uptimeMillis() + AUTO_MAX_MS;
         playerSeenAt = 0;
         lastSoundAttemptAt = 0;
+        stageTime = 0;
         handler.removeCallbacks(autoRunnable);
         handler.postDelayed(autoRunnable, delay);
     }
@@ -314,6 +319,12 @@ public class MouseService extends AccessibilityService {
         }
     };
 
+    private void nextStage(int stage, long delay) {
+        autoStage = stage;
+        stageTime = SystemClock.uptimeMillis();
+        handler.postDelayed(autoRunnable, delay);
+    }
+
     private void tryAutoFullscreen() {
         if (!autoRunning) return;
         if (!isBrowser(fgPackage) || !wantMouse || fgClass.contains("FirstRun")) {
@@ -322,59 +333,42 @@ public class MouseService extends AccessibilityService {
         }
         long now = SystemClock.uptimeMillis();
         if (now > autoDeadline) {
+            Log.d("TV_AUTO", "auto deadline, stage=" + autoStage);
             stopAuto();
             return;
         }
         AccessibilityNodeInfo root = getRootInActiveWindow();
-        boolean playerVisible = root != null && (findNodeByText(root, "прямой эфир")
-                || hasPlayerControls(root) || findPlayerNode(root) != null);
-        if (playerSeenAt == 0) {
+        boolean musicActive = audioManager != null && audioManager.isMusicActive();
+
+        if (autoStage == 0) {
+            boolean playerVisible = root != null && (findNodeByText(root, "прямой эфир")
+                    || hasPlayerControls(root) || findPlayerNode(root) != null);
             if (playerVisible) {
                 playerSeenAt = now;
                 Log.d("TV_AUTO", "player visible");
+                nextStage(1, 400);
+            } else {
+                handler.postDelayed(autoRunnable, 400);
             }
-            handler.postDelayed(autoRunnable, 400);
             return;
         }
-        // Полный экран переключаем пораньше, пока поток ещё не стартовал:
-        // после старта смена поверхности в Chrome Beta 110 роняет декодер.
-        if (!fullscreenDone) {
-            if (!controlsShownEarly) {
-                if (now - playerSeenAt >= FULLSCREEN_SHOW_MS) {
-                    controlsShownEarly = true;
-                    Log.d("TV_AUTO", "early show controls");
-                    dispatchTap(screenW * 0.25f, screenH * 0.30f);
-                    handler.postDelayed(autoRunnable, 550);
-                    return;
-                }
-                handler.postDelayed(autoRunnable, 150);
+
+        if (autoStage == 1) {
+            if (now - playerSeenAt < UNMUTE_START_MS) {
+                handler.postDelayed(autoRunnable, 250);
                 return;
             }
-            if (now - playerSeenAt < FULLSCREEN_TAP_MS) {
-                handler.postDelayed(autoRunnable, 100);
-                return;
-            }
-            fullscreenDone = true;
-            AccessibilityNodeInfo r = getRootInActiveWindow();
-            AccessibilityNodeInfo fs = findFullscreenEnterNode(r);
-            Log.d("TV_AUTO", "early fullscreen " + (fs != null ? "by node" : "by coords"));
-            if (fs != null) tapNode(fs);
-            else dispatchTap(screenW - 46f, screenH - 38f);
-            handler.postDelayed(autoRunnable, 600);
+            nextStage(2, 0);
             return;
         }
-        if (now - playerSeenAt < UNMUTE_START_MS) {
-            handler.postDelayed(autoRunnable, 250);
-            return;
-        }
-        if (!soundDone) {
-            boolean musicActive = audioManager != null && audioManager.isMusicActive();
+
+        if (autoStage == 2) {
             boolean uiUnmuted = root != null && (findNodeByText(root, "выключить звук")
                     || findNodeByText(root, "отключить звук"));
             if (musicActive || uiUnmuted) {
                 soundDone = true;
                 Log.d("TV_AUTO", "sound active");
-                stopAuto();
+                nextStage(3, 4000);
                 return;
             }
             if (soundAttempts < MAX_SOUND_ATTEMPTS && now - lastSoundAttemptAt >= 2500) {
@@ -398,6 +392,83 @@ public class MouseService extends AccessibilityService {
             handler.postDelayed(autoRunnable, 700);
             return;
         }
+
+        if (autoStage == 3) {
+            // панель плеера должна была спрятаться — показываем её одним тапом
+            Log.d("TV_AUTO", "show controls for pause");
+            dispatchTap(screenW * 0.25f, screenH * 0.30f);
+            pausingAttempts++;
+            nextStage(4, 650);
+            return;
+        }
+
+        if (autoStage == 4) {
+            Log.d("TV_AUTO", "pause tap");
+            dispatchTap(screenW / 2f, screenH / 2f + dp(28));
+            nextStage(5, 1200);
+            return;
+        }
+
+        if (autoStage == 5) {
+            if (musicActive) {
+                if (pausingAttempts < 3) {
+                    Log.d("TV_AUTO", "pause retry");
+                    nextStage(3, 3500);
+                } else {
+                    Log.d("TV_AUTO", "pause failed");
+                    stopAuto();
+                }
+                return;
+            }
+            Log.d("TV_AUTO", "paused");
+            nextStage(6, 400);
+            return;
+        }
+
+        if (autoStage == 6) {
+            Log.d("TV_AUTO", "fullscreen tap");
+            dispatchTap(screenW - 56f, screenH - 48f);
+            nextStage(7, 1500);
+            return;
+        }
+
+        if (autoStage == 7) {
+            Log.d("TV_AUTO", "resume tap");
+            dispatchTap(screenW / 2f, screenH / 2f);
+            resumeAttempts++;
+            nextStage(8, 900);
+            return;
+        }
+
+        if (autoStage == 8) {
+            if (musicActive) {
+                Log.d("TV_AUTO", "resumed, sound active");
+                stopAuto();
+                return;
+            }
+            if (now - stageTime < 9000) {
+                handler.postDelayed(autoRunnable, 400);
+                return;
+            }
+            if (resumeAttempts < 2) {
+                Log.d("TV_AUTO", "resume retry");
+                dispatchTap(screenW * 0.25f, screenH * 0.30f);
+                nextStage(9, 600);
+            } else {
+                Log.d("TV_AUTO", "resume failed");
+                stopAuto();
+            }
+            return;
+        }
+
+        if (autoStage == 9) {
+            Log.d("TV_AUTO", "resume tap retry");
+            dispatchTap(screenW / 2f, screenH / 2f);
+            resumeAttempts++;
+            nextStage(8, 900);
+            return;
+        }
+
         stopAuto();
     }
 
