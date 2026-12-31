@@ -60,20 +60,20 @@ public class MouseService extends AccessibilityService {
     private int screenW, screenH, size;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
-    private static final long PLAYER_SETTLE_MS = 8000L;
-    private static final long STABILITY_AFTER_SOUND_MS = 3500L;
+    private static final long FULLSCREEN_SHOW_MS = 3000L;
+    private static final long FULLSCREEN_TAP_MS = 3600L;
+    private static final long UNMUTE_START_MS = 9000L;
     private static final int MAX_SOUND_ATTEMPTS = 10;
     private static final long AUTO_MAX_MS = 180000L;
 
     private boolean autoRunning = false;
     private boolean fullscreenDone = false;
     private boolean soundDone = false;
+    private boolean controlsShownEarly = false;
     private int soundAttempts = 0;
     private int autoGen = 0;
     private long autoDeadline = 0;
     private long playerSeenAt = 0;
-    private long settleUntil = 0;
-    private long soundStartedAt = 0;
     private long lastSoundAttemptAt = 0;
     private AudioManager audioManager;
     private boolean playbackArmed = false;
@@ -297,12 +297,11 @@ public class MouseService extends AccessibilityService {
         autoGen++;
         fullscreenDone = false;
         soundDone = false;
+        controlsShownEarly = false;
         soundAttempts = 0;
         autoRunning = true;
         autoDeadline = SystemClock.uptimeMillis() + AUTO_MAX_MS;
         playerSeenAt = 0;
-        settleUntil = 0;
-        soundStartedAt = 0;
         lastSoundAttemptAt = 0;
         handler.removeCallbacks(autoRunnable);
         handler.postDelayed(autoRunnable, delay);
@@ -332,14 +331,40 @@ public class MouseService extends AccessibilityService {
         if (playerSeenAt == 0) {
             if (playerVisible) {
                 playerSeenAt = now;
-                settleUntil = now + PLAYER_SETTLE_MS;
-                Log.d("TV_AUTO", "player visible, wait " + PLAYER_SETTLE_MS);
+                Log.d("TV_AUTO", "player visible");
             }
-            handler.postDelayed(autoRunnable, 700);
+            handler.postDelayed(autoRunnable, 400);
             return;
         }
-        if (now < settleUntil) {
-            handler.postDelayed(autoRunnable, 500);
+        // Полный экран переключаем пораньше, пока поток ещё не стартовал:
+        // после старта смена поверхности в Chrome Beta 110 роняет декодер.
+        if (!fullscreenDone) {
+            if (!controlsShownEarly) {
+                if (now - playerSeenAt >= FULLSCREEN_SHOW_MS) {
+                    controlsShownEarly = true;
+                    Log.d("TV_AUTO", "early show controls");
+                    dispatchTap(screenW * 0.25f, screenH * 0.30f);
+                    handler.postDelayed(autoRunnable, 550);
+                    return;
+                }
+                handler.postDelayed(autoRunnable, 150);
+                return;
+            }
+            if (now - playerSeenAt < FULLSCREEN_TAP_MS) {
+                handler.postDelayed(autoRunnable, 100);
+                return;
+            }
+            fullscreenDone = true;
+            AccessibilityNodeInfo r = getRootInActiveWindow();
+            AccessibilityNodeInfo fs = findFullscreenEnterNode(r);
+            Log.d("TV_AUTO", "early fullscreen " + (fs != null ? "by node" : "by coords"));
+            if (fs != null) tapNode(fs);
+            else dispatchTap(screenW - 46f, screenH - 38f);
+            handler.postDelayed(autoRunnable, 600);
+            return;
+        }
+        if (now - playerSeenAt < UNMUTE_START_MS) {
+            handler.postDelayed(autoRunnable, 250);
             return;
         }
         if (!soundDone) {
@@ -348,9 +373,8 @@ public class MouseService extends AccessibilityService {
                     || findNodeByText(root, "отключить звук"));
             if (musicActive || uiUnmuted) {
                 soundDone = true;
-                soundStartedAt = now;
                 Log.d("TV_AUTO", "sound active");
-                handler.postDelayed(autoRunnable, 300);
+                stopAuto();
                 return;
             }
             if (soundAttempts < MAX_SOUND_ATTEMPTS && now - lastSoundAttemptAt >= 2500) {
@@ -371,42 +395,10 @@ public class MouseService extends AccessibilityService {
                     }
                 }, 550);
             }
-            handler.postDelayed(autoRunnable, 900);
+            handler.postDelayed(autoRunnable, 700);
             return;
         }
-        if (now - soundStartedAt < STABILITY_AFTER_SOUND_MS) {
-            handler.postDelayed(autoRunnable, 500);
-            return;
-        }
-        if (fullscreenDone) {
-            stopAuto();
-            return;
-        }
-        fullscreenDone = true;
-        boolean alreadyFullscreen = root != null && (findNodeByText(root, "выйти из полно")
-                || findNodeByText(root, "exit fullscreen"));
-        if (alreadyFullscreen) {
-            Log.d("TV_AUTO", "fullscreen already active");
-            stopAuto();
-            return;
-        }
-        final int gen = autoGen;
-        Log.d("TV_AUTO", "fullscreen once");
-        dispatchTap(screenW * 0.25f, screenH * 0.30f);
-        handler.postDelayed(() -> {
-            if (!autoRunning || gen != autoGen) return;
-            AccessibilityNodeInfo r = getRootInActiveWindow();
-            AccessibilityNodeInfo fs = findFullscreenEnterNode(r);
-            if (fs != null) {
-                Log.d("TV_AUTO", "fullscreen by node");
-                tapNode(fs);
-            } else {
-                dispatchTap(screenW - 46f, screenH - 38f);
-            }
-            handler.postDelayed(() -> {
-                if (gen == autoGen) stopAuto();
-            }, 300);
-        }, 550);
+        stopAuto();
     }
 
     private void pausePlayback() {
