@@ -60,13 +60,14 @@ public class MouseService extends AccessibilityService {
     private int screenW, screenH, size;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
-    private static final long UNMUTE_START_MS = 9000L;
-    private static final int MAX_SOUND_ATTEMPTS = 10;
+    private static final long UNMUTE_START_MS = 5000L;
+    private static final int MAX_SOUND_ATTEMPTS = 12;
     private static final long AUTO_MAX_MS = 240000L;
 
     // 0 — ждём плеер, 1 — ждём старт, 2 — включаем звук (он же признак воспроизведения),
-    // 3 — ставим на паузу медиаклавишей, 4 — включаем полный экран,
-    // 5 — снимаем с паузы медиаклавишей, 6 — готово.
+    // 3 — ставим на паузу и проверяем по кнопке «Смотреть», 4 — жмём полноэкранную
+    // кнопку из дерева доступности, 5 — проверяем полный экран, 6 — возобновляем
+    // воспроизведение, 7 — проверяем, что плеер не на паузе.
     private int autoStage = 0;
     private boolean autoRunning = false;
     private boolean soundDone = false;
@@ -77,6 +78,13 @@ public class MouseService extends AccessibilityService {
     private long playerSeenAt = 0;
     private long lastSoundAttemptAt = 0;
     private long stageTime = 0;
+    private int pauseNodeTaps = 0;
+    private int pauseMediaTries = 0;
+    private int pauseShowTries = 0;
+    private int fsTaps = 0;
+    private int fsShowTries = 0;
+    private int resumeTaps = 0;
+    private int resumeMediaTries = 0;
     private AudioManager audioManager;
     private boolean playbackArmed = false;
     private boolean playbackActive = false;
@@ -293,7 +301,17 @@ public class MouseService extends AccessibilityService {
         GestureDescription gesture = new GestureDescription.Builder()
                 .addStroke(stroke)
                 .build();
-        dispatchGesture(gesture, null, handler);
+        dispatchGesture(gesture, new AccessibilityService.GestureResultCallback() {
+            @Override
+            public void onCompleted(GestureDescription g) {
+                Log.d("TV_AUTO", "tap ok " + (int) cx + "," + (int) cy);
+            }
+
+            @Override
+            public void onCancelled(GestureDescription g) {
+                Log.d("TV_AUTO", "tap cancelled " + (int) cx + "," + (int) cy);
+            }
+        }, handler);
     }
 
     // ---------- Автопереход в полный экран ----------
@@ -304,6 +322,13 @@ public class MouseService extends AccessibilityService {
         autoStage = 0;
         soundDone = false;
         soundAttempts = 0;
+        pauseNodeTaps = 0;
+        pauseMediaTries = 0;
+        pauseShowTries = 0;
+        fsTaps = 0;
+        fsShowTries = 0;
+        resumeTaps = 0;
+        resumeMediaTries = 0;
         autoRunning = true;
         armedAt = SystemClock.uptimeMillis();
         autoDeadline = armedAt + AUTO_MAX_MS;
@@ -385,10 +410,10 @@ public class MouseService extends AccessibilityService {
             if (musicActive || uiUnmuted) {
                 soundDone = true;
                 Log.d("TV_AUTO", "sound active");
-                nextStage(3, 4500);
+                nextStage(3, 3500);
                 return;
             }
-            if (soundAttempts < MAX_SOUND_ATTEMPTS && now - lastSoundAttemptAt >= 2500) {
+            if (soundAttempts < MAX_SOUND_ATTEMPTS && now - lastSoundAttemptAt >= 1800) {
                 soundAttempts++;
                 lastSoundAttemptAt = now;
                 final int gen = autoGen;
@@ -416,34 +441,131 @@ public class MouseService extends AccessibilityService {
         }
 
         if (autoStage == 3) {
-            // Пауза медиаклавишей работает без панели плеера и надёжнее тапа:
-            // на паузе Chrome не роняет декодер при входе в полный экран.
-            Log.d("TV_AUTO", "pause media key");
-            sendMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE);
-            handler.postDelayed(() -> {
-                if (autoRunning && autoStage == 4) sendMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE);
-            }, 350);
-            nextStage(4, 1600);
+            // Сначала проверяем, что плеер действительно на паузе: на паузе
+            // в дереве есть кнопка «Смотреть». Пока её нет, шлём медиаклавишу
+            // Pause (она не переключает воспроизведение, в отличие от тапа).
+            AccessibilityNodeInfo playBtn = findPlayButton(root);
+            if (playBtn != null) {
+                Log.d("TV_AUTO", "paused ok " + boundsStr(playBtn));
+                nextStage(4, 350);
+                return;
+            }
+            AccessibilityNodeInfo pauseBtn = findPauseButton(root);
+            if (pauseBtn != null && pauseNodeTaps == 0) {
+                pauseNodeTaps++;
+                Log.d("TV_AUTO", "pause click " + boundsStr(pauseBtn));
+                tapNode(pauseBtn);
+                handler.postDelayed(autoRunnable, 1600);
+                return;
+            }
+            if (pauseMediaTries < 3) {
+                pauseMediaTries++;
+                Log.d("TV_AUTO", "pause media key " + pauseMediaTries);
+                sendMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE);
+                handler.postDelayed(autoRunnable, 1500);
+                return;
+            }
+            if (pauseShowTries < 3) {
+                pauseShowTries++;
+                Log.d("TV_AUTO", "show controls for pause " + pauseShowTries);
+                dispatchTap(screenW * 0.25f, screenH * 0.30f);
+                handler.postDelayed(autoRunnable, 1000);
+                return;
+            }
+            if (!musicActive) {
+                Log.d("TV_AUTO", "paused assumed by audio");
+                nextStage(4, 200);
+                return;
+            }
+            Log.d("TV_AUTO", "pause failed, abort");
+            stopAuto();
             return;
         }
 
         if (autoStage == 4) {
-            Log.d("TV_AUTO", "fullscreen tap");
-            dispatchTap(screenW - 56f, screenH - 48f);
-            nextStage(5, 1800);
+            // Полный экран включаем только на паузе и только по кнопке из
+            // дерева доступности; после нажатия проверяем результат.
+            if (findFullscreenExitNode(root) != null || isFullscreen(root)) {
+                Log.d("TV_AUTO", "already fullscreen");
+                nextStage(6, 250);
+                return;
+            }
+            if (findPlayButton(root) == null) {
+                Log.d("TV_AUTO", "not paused before fullscreen");
+                nextStage(3, 200);
+                return;
+            }
+            AccessibilityNodeInfo fs = findFullscreenEnterNode(root);
+            if (fs != null) {
+                if (fsTaps >= 5) {
+                    Log.d("TV_AUTO", "fullscreen failed, resume");
+                    nextStage(6, 200);
+                    return;
+                }
+                fsTaps++;
+                Log.d("TV_AUTO", "fullscreen click " + fsTaps + " " + boundsStr(fs));
+                tapNode(fs);
+                nextStage(5, 1500);
+                return;
+            }
+            if (fsShowTries < 3) {
+                fsShowTries++;
+                Log.d("TV_AUTO", "show controls for fullscreen " + fsShowTries);
+                dispatchTap(screenW * 0.25f, screenH * 0.30f);
+                handler.postDelayed(autoRunnable, 900);
+                return;
+            }
+            Log.d("TV_AUTO", "fullscreen button not found");
+            nextStage(6, 200);
             return;
         }
 
         if (autoStage == 5) {
-            Log.d("TV_AUTO", "resume media key");
-            sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY);
-            nextStage(6, 1500);
+            if (findFullscreenExitNode(root) != null || isFullscreen(root)) {
+                Log.d("TV_AUTO", "fullscreen ok");
+                nextStage(6, 300);
+            } else {
+                Log.d("TV_AUTO", "fullscreen not confirmed");
+                nextStage(4, 400);
+            }
             return;
         }
 
         if (autoStage == 6) {
-            Log.d("TV_AUTO", "done");
+            AccessibilityNodeInfo playBtn = findPlayButton(root);
+            if (playBtn == null) {
+                Log.d("TV_AUTO", "playing, no play button");
+                nextStage(7, 2000);
+                return;
+            }
+            if (resumeTaps < 2) {
+                resumeTaps++;
+                Log.d("TV_AUTO", "resume click " + resumeTaps + " " + boundsStr(playBtn));
+                tapNode(playBtn);
+                nextStage(7, 2000);
+                return;
+            }
+            if (resumeMediaTries < 1) {
+                resumeMediaTries++;
+                Log.d("TV_AUTO", "resume media key");
+                sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY);
+                nextStage(7, 2000);
+                return;
+            }
+            Log.d("TV_AUTO", "resume failed, stop");
             stopAuto();
+            return;
+        }
+
+        if (autoStage == 7) {
+            AccessibilityNodeInfo playBtn = findPlayButton(root);
+            if (playBtn == null) {
+                Log.d("TV_AUTO", "done, playing");
+                stopAuto();
+                return;
+            }
+            Log.d("TV_AUTO", "still paused " + boundsStr(playBtn));
+            nextStage(6, 200);
             return;
         }
 
