@@ -410,11 +410,16 @@ public class MouseService extends AccessibilityService {
         if (autoStage == 2) {
             boolean uiUnmuted = root != null && (findNodeByText(root, "выключить звук")
                     || findNodeByText(root, "отключить звук"));
-            if (musicActive || uiUnmuted) {
+            // Метка кнопки «Выключить звук» бывает в дереве ещё до старта потока,
+            // поэтому звук считаем включённым только по реальному аудиопотоку.
+            if (musicActive) {
                 soundDone = true;
                 Log.d("TV_AUTO", "sound active");
                 nextStage(3, 3500);
                 return;
+            }
+            if (uiUnmuted) {
+                Log.d("TV_AUTO", "ui unmuted, audio not active yet");
             }
             if (soundAttempts < MAX_SOUND_ATTEMPTS && now - lastSoundAttemptAt >= 1800) {
                 soundAttempts++;
@@ -435,8 +440,12 @@ public class MouseService extends AccessibilityService {
                     if (unmute != null) {
                         Log.d("TV_AUTO", "unmute by node");
                         tapNode(unmute);
-                    } else {
+                    } else if (soundAttempts % 2 == 1) {
+                        // Старая TV-вёрстка: кнопка звука в левом нижнем углу.
                         dispatchTap(screenW * 0.024f, screenH - 38f);
+                    } else {
+                        // Мобильная вёрстка с нижней панелью: кнопка звука левее центра.
+                        dispatchTap(screenW * 0.42f, screenH - 40f);
                     }
                 }, 550);
             }
@@ -455,29 +464,30 @@ public class MouseService extends AccessibilityService {
                 return;
             }
             AccessibilityNodeInfo pauseBtn = findPauseButton(root);
-            if (pauseBtn != null) {
-                boolean vis = isControlVisible(pauseBtn);
-                if ((!vis && pauseNodeTaps == 0) || (vis && pauseVisibleTaps == 0)) {
-                    if (vis) pauseVisibleTaps++; else pauseNodeTaps++;
-                    Log.d("TV_AUTO", "pause click " + (vis ? "visible " : "hidden ")
-                            + boundsStr(pauseBtn));
-                    tapNode(pauseBtn);
-                    handler.postDelayed(autoRunnable, 1700);
-                    return;
-                }
-            }
+            Log.d("TV_AUTO", "pause check play=none pause="
+                    + (pauseBtn == null ? "none" : boundsStr(pauseBtn)
+                    + " vis=" + isControlVisible(pauseBtn)));
+            // Сначала пробуем медиаклавишу: она не переключает паузу/плей,
+            // когда поток уже реально играет и медиасессия активна.
             if (pauseMediaTries < 2) {
                 pauseMediaTries++;
                 Log.d("TV_AUTO", "pause media key " + pauseMediaTries);
                 sendMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE);
-                handler.postDelayed(autoRunnable, 1500);
+                handler.postDelayed(autoRunnable, 1600);
                 return;
             }
-            if (pauseShowTries < 2) {
+            if (pauseBtn != null && isControlVisible(pauseBtn) && pauseVisibleTaps == 0) {
+                pauseVisibleTaps++;
+                Log.d("TV_AUTO", "pause click visible " + boundsStr(pauseBtn));
+                tapNode(pauseBtn);
+                handler.postDelayed(autoRunnable, 1800);
+                return;
+            }
+            if (pauseBtn == null && pauseShowTries < 1) {
                 pauseShowTries++;
-                Log.d("TV_AUTO", "show controls for pause " + pauseShowTries);
+                Log.d("TV_AUTO", "show controls for pause");
                 dispatchTap(screenW * 0.25f, screenH * 0.30f);
-                handler.postDelayed(autoRunnable, 1000);
+                handler.postDelayed(autoRunnable, 1200);
                 return;
             }
             if (!musicActive) {
