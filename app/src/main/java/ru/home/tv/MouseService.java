@@ -65,22 +65,16 @@ public class MouseService extends AccessibilityService {
     private static final long AUTO_MAX_MS = 240000L;
 
     // 0 — ждём плеер, 1 — ждём старт, 2 — включаем звук (он же признак воспроизведения),
-    // 3 — ставим на паузу (с проверкой по кнопкам плеера), 4 — проверяем паузу,
-    // 5 — включаем полный экран, 6 — проверяем полный экран, 7 — снимаем с паузы,
-    // 8 — проверяем, что воспроизведение пошло.
+    // 3 — ставим на паузу медиаклавишей, 4 — включаем полный экран,
+    // 5 — снимаем с паузы медиаклавишей, 6 — готово.
     private int autoStage = 0;
     private boolean autoRunning = false;
     private boolean soundDone = false;
     private int soundAttempts = 0;
-    private int showTaps = 0;
-    private int pauseTaps = 0;
-    private int fsTaps = 0;
-    private int resumeTaps = 0;
     private int autoGen = 0;
     private long autoDeadline = 0;
     private long playerSeenAt = 0;
     private long lastSoundAttemptAt = 0;
-    private long lastShowTapAt = 0;
     private long stageTime = 0;
     private AudioManager audioManager;
     private boolean playbackArmed = false;
@@ -305,15 +299,10 @@ public class MouseService extends AccessibilityService {
         autoStage = 0;
         soundDone = false;
         soundAttempts = 0;
-        showTaps = 0;
-        pauseTaps = 0;
-        fsTaps = 0;
-        resumeTaps = 0;
         autoRunning = true;
         autoDeadline = SystemClock.uptimeMillis() + AUTO_MAX_MS;
         playerSeenAt = 0;
         lastSoundAttemptAt = 0;
-        lastShowTapAt = 0;
         stageTime = 0;
         handler.removeCallbacks(autoRunnable);
         handler.postDelayed(autoRunnable, delay);
@@ -401,183 +390,51 @@ public class MouseService extends AccessibilityService {
         }
 
         if (autoStage == 3) {
-            // Показываем панель, если её нет, и жмём «Пауза» по кнопке из дерева
-            // доступности. Координаты — только запасной вариант.
-            AccessibilityNodeInfo pauseBtn = findPauseButton(root);
-            if (pauseBtn != null) {
-                pauseTaps++;
-                Log.d("TV_AUTO", "pause click " + pauseTaps + " " + boundsStr(pauseBtn));
-                tapNode(pauseBtn);
-                nextStage(4, 900);
-                return;
-            }
-            if (showTaps >= 8) {
-                Log.d("TV_AUTO", "pause fallback coords");
-                showTaps = 0;
-                dispatchTap(screenW / 2f, screenH / 2f + dp(28));
-                nextStage(4, 1000);
-                return;
-            }
-            if (now - lastShowTapAt >= 1100) {
-                lastShowTapAt = now;
-                showTaps++;
-                Log.d("TV_AUTO", "show controls for pause " + showTaps);
-                dispatchTap(screenW * 0.25f, screenH * 0.30f);
-            }
-            handler.postDelayed(autoRunnable, 450);
+            // Пауза медиаклавишей работает без панели плеера и надёжнее тапа:
+            // на паузе Chrome не роняет декодер при входе в полный экран.
+            Log.d("TV_AUTO", "pause media key");
+            sendMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE);
+            handler.postDelayed(() -> {
+                if (autoRunning && autoStage == 4) sendMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE);
+            }, 350);
+            nextStage(4, 1600);
             return;
         }
 
         if (autoStage == 4) {
-            AccessibilityNodeInfo playBtn = findPlayButton(root);
-            if (playBtn != null) {
-                Log.d("TV_AUTO", "paused ok " + boundsStr(playBtn));
-                nextStage(5, 300);
-                return;
-            }
-            if (findPauseButton(root) != null) {
-                if (pauseTaps >= 5) {
-                    Log.d("TV_AUTO", "pause failed, abort");
-                    stopAuto();
-                    return;
-                }
-                if (now - stageTime < 400) {
-                    handler.postDelayed(autoRunnable, 200);
-                } else {
-                    nextStage(3, 0);
-                }
-                return;
-            }
-            if (now - stageTime < 1300) {
-                handler.postDelayed(autoRunnable, 250);
-                return;
-            }
-            if (pauseTaps >= 5) {
-                Log.d("TV_AUTO", "pause not confirmed, continue");
-                nextStage(5, 0);
-                return;
-            }
-            if (now - lastShowTapAt >= 1100) {
-                lastShowTapAt = now;
-                showTaps++;
-                Log.d("TV_AUTO", "show controls for pause " + showTaps);
-                dispatchTap(screenW * 0.25f, screenH * 0.30f);
-            }
-            nextStage(3, 700);
+            Log.d("TV_AUTO", "fullscreen tap");
+            dispatchTap(screenW - 56f, screenH - 48f);
+            nextStage(5, 1800);
             return;
         }
 
         if (autoStage == 5) {
-            if (findFullscreenExitNode(root) != null) {
-                Log.d("TV_AUTO", "already fullscreen");
-                nextStage(7, 200);
-                return;
-            }
-            AccessibilityNodeInfo fs = findFullscreenEnterNode(root);
-            if (fs != null && (findPlayButton(root) != null || findPauseButton(root) != null)) {
-                fsTaps++;
-                Log.d("TV_AUTO", "fullscreen click " + fsTaps + " " + boundsStr(fs));
-                tapNode(fs);
-                nextStage(6, 1600);
-                return;
-            }
-            if (fsTaps >= 5) {
-                Log.d("TV_AUTO", "fullscreen failed, resume");
-                nextStage(7, 200);
-                return;
-            }
-            if (now - lastShowTapAt >= 1100) {
-                lastShowTapAt = now;
-                showTaps++;
-                Log.d("TV_AUTO", "show controls for fullscreen " + showTaps);
-                dispatchTap(screenW * 0.25f, screenH * 0.30f);
-            }
-            handler.postDelayed(autoRunnable, 450);
+            Log.d("TV_AUTO", "resume media key");
+            sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY);
+            nextStage(6, 1500);
             return;
         }
 
         if (autoStage == 6) {
-            if (findFullscreenExitNode(root) != null) {
-                Log.d("TV_AUTO", "fullscreen ok");
-                nextStage(7, 200);
-                return;
-            }
-            if (now - stageTime < 1500) {
-                handler.postDelayed(autoRunnable, 300);
-                return;
-            }
-            if (fsTaps < 5) {
-                Log.d("TV_AUTO", "fullscreen retry");
-                nextStage(5, 0);
-            } else {
-                Log.d("TV_AUTO", "fullscreen not confirmed, resume");
-                nextStage(7, 0);
-            }
-            return;
-        }
-
-        if (autoStage == 7) {
-            AccessibilityNodeInfo playBtn = findPlayButton(root);
-            if (playBtn != null) {
-                resumeTaps++;
-                Log.d("TV_AUTO", "resume click " + resumeTaps + " " + boundsStr(playBtn));
-                tapNode(playBtn);
-                nextStage(8, 900);
-                return;
-            }
-            if (findPauseButton(root) != null) {
-                Log.d("TV_AUTO", "already playing");
-                stopAuto();
-                return;
-            }
-            if (resumeTaps >= 4) {
-                Log.d("TV_AUTO", "resume fallback tap");
-                dispatchTap(screenW / 2f, screenH / 2f);
-                nextStage(8, 1000);
-                return;
-            }
-            if (now - lastShowTapAt >= 1100) {
-                lastShowTapAt = now;
-                Log.d("TV_AUTO", "show controls for resume");
-                dispatchTap(screenW / 2f, screenH / 2f);
-            }
-            handler.postDelayed(autoRunnable, 450);
-            return;
-        }
-
-        if (autoStage == 8) {
-            if (findPauseButton(root) != null) {
-                Log.d("TV_AUTO", "resumed ok");
-                stopAuto();
-                return;
-            }
-            AccessibilityNodeInfo playBtn = findPlayButton(root);
-            if (playBtn != null) {
-                if (resumeTaps >= 4) {
-                    Log.d("TV_AUTO", "resume failed, tap center");
-                    dispatchTap(screenW / 2f, screenH / 2f);
-                    stopAuto();
-                    return;
-                }
-                Log.d("TV_AUTO", "still paused, show retry");
-                nextStage(7, 0);
-                return;
-            }
-            if (now - stageTime > 9000) {
-                Log.d("TV_AUTO", "resume unconfirmed");
-                stopAuto();
-                return;
-            }
-            if (now - lastShowTapAt >= 1100) {
-                lastShowTapAt = now;
-                Log.d("TV_AUTO", "check resume: show controls");
-                dispatchTap(screenW / 2f, screenH / 2f);
-            }
-            handler.postDelayed(autoRunnable, 450);
+            Log.d("TV_AUTO", "done");
+            stopAuto();
             return;
         }
 
         stopAuto();
+    }
+
+    private void sendMediaKey(int keyCode) {
+        try {
+            if (audioManager == null) return;
+            long now = SystemClock.uptimeMillis();
+            audioManager.dispatchMediaKeyEvent(new KeyEvent(now, now,
+                    KeyEvent.ACTION_DOWN, keyCode, 0));
+            audioManager.dispatchMediaKeyEvent(new KeyEvent(now, now,
+                    KeyEvent.ACTION_UP, keyCode, 0));
+        } catch (Exception e) {
+            Log.d("TV_AUTO", "media key err: " + e);
+        }
     }
 
     private void pausePlayback() {
