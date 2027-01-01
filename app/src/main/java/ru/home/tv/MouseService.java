@@ -78,14 +78,18 @@ public class MouseService extends AccessibilityService {
     private long playerSeenAt = 0;
     private long lastSoundAttemptAt = 0;
     private long stageTime = 0;
-    private int pauseNodeTaps = 0;
     private int pauseVisibleTaps = 0;
-    private int pauseMediaTries = 0;
+    private int pauseActionTries = 0;
     private int pauseShowTries = 0;
+    private int centerTaps = 0;
+    private long stage2StartAt = 0;
+    private long musicActiveAt = 0;
+    private long lastControlsTapAt = 0;
+    private int unmuteTaps = 0;
+    private int unmuteWait = 0;
     private int fsTaps = 0;
-    private int fsShowTries = 0;
+    private int fsWait = 0;
     private int resumeTaps = 0;
-    private int resumeMediaTries = 0;
     private AudioManager audioManager;
     private boolean playbackArmed = false;
     private boolean playbackActive = false;
@@ -324,14 +328,18 @@ public class MouseService extends AccessibilityService {
         autoStage = 0;
         soundDone = false;
         soundAttempts = 0;
-        pauseNodeTaps = 0;
         pauseVisibleTaps = 0;
-        pauseMediaTries = 0;
+        pauseActionTries = 0;
         pauseShowTries = 0;
+        centerTaps = 0;
+        stage2StartAt = 0;
+        musicActiveAt = 0;
+        lastControlsTapAt = 0;
+        unmuteTaps = 0;
+        unmuteWait = 0;
         fsTaps = 0;
-        fsShowTries = 0;
+        fsWait = 0;
         resumeTaps = 0;
-        resumeMediaTries = 0;
         autoRunning = true;
         armedAt = SystemClock.uptimeMillis();
         autoDeadline = armedAt + AUTO_MAX_MS;
@@ -408,183 +416,225 @@ public class MouseService extends AccessibilityService {
         }
 
         if (autoStage == 2) {
-            boolean uiUnmuted = root != null && (findNodeByText(root, "выключить звук")
-                    || findNodeByText(root, "отключить звук"));
-            // Метка кнопки «Выключить звук» бывает в дереве ещё до старта потока,
-            // поэтому звук считаем включённым только по реальному аудиопотоку.
-            if (musicActive) {
-                soundDone = true;
-                Log.d("TV_AUTO", "sound active");
-                nextStage(3, 3500);
+            // Ждём, пока плеер появится в дереве доступности: у Кинопоиска
+            // плеер — отдельный HTML-диалог, который может стать видимым
+            // для специальных возможностей через несколько секунд после
+            // старта потока. Само по себе наличие кнопки «Выключить звук»
+            // ещё не значит, что звук играет, поэтому сначала ищем кнопки.
+            if (stage2StartAt == 0) stage2StartAt = now;
+            PlayerUi ui = scanUi(root);
+            if (ui.any()) {
+                Log.d("TV_AUTO", "player ui " + ui.describe());
+                nextStage(3, 300);
                 return;
             }
-            if (uiUnmuted) {
-                Log.d("TV_AUTO", "ui unmuted, audio not active yet");
+            if (musicActive && musicActiveAt == 0) musicActiveAt = now;
+            boolean needShow = (musicActiveAt > 0 && now - musicActiveAt >= 1200)
+                    || now - stage2StartAt >= 12000;
+            if (needShow && now - lastControlsTapAt >= 8000 && centerTaps < 6) {
+                centerTaps++;
+                lastControlsTapAt = now;
+                Log.d("TV_AUTO", "show player controls tap " + centerTaps
+                        + " music=" + musicActive);
+                dispatchTap(screenW / 2f, screenH / 2f);
+                handler.postDelayed(autoRunnable, 900);
+                return;
             }
-            if (soundAttempts < MAX_SOUND_ATTEMPTS && now - lastSoundAttemptAt >= 1800) {
-                soundAttempts++;
-                lastSoundAttemptAt = now;
-                final int gen = autoGen;
-                Log.d("TV_AUTO", "unmute attempt " + soundAttempts);
-                dispatchTap(screenW * 0.25f, screenH * 0.30f);
-                handler.postDelayed(() -> {
-                    if (!autoRunning || gen != autoGen) return;
-                    // Звук мог включиться сам между тапом и этой проверкой —
-                    // тогда повторный тап по кнопке звука снова его выключит.
-                    if (audioManager != null && audioManager.isMusicActive()) return;
-                    AccessibilityNodeInfo r = getRootInActiveWindow();
-                    if (r != null && (findNodeByText(r, "выключить звук")
-                            || findNodeByText(r, "отключить звук"))) return;
-                    AccessibilityNodeInfo unmute = findNodeByLabel(r, "включить звук");
-                    Log.d("TV_AUTO", "unmute node=" + (unmute != null ? boundsStr(unmute) : "none"));
-                    if (unmute != null) {
-                        Log.d("TV_AUTO", "unmute by node");
-                        tapNode(unmute);
-                    } else if (soundAttempts % 2 == 1) {
-                        // Старая TV-вёрстка: кнопка звука в левом нижнем углу.
-                        dispatchTap(screenW * 0.024f, screenH - 38f);
-                    } else {
-                        // Мобильная вёрстка с нижней панелью: кнопка звука левее центра.
-                        dispatchTap(screenW * 0.42f, screenH - 40f);
-                    }
-                }, 550);
+            if (now - stage2StartAt > 40000) {
+                Log.d("TV_AUTO", "player ui not found");
+                logTreeState("no player ui", root);
+                stopAuto();
+                return;
             }
             handler.postDelayed(autoRunnable, 700);
             return;
         }
 
         if (autoStage == 3) {
-            // Сначала проверяем, что плеер действительно на паузе: на паузе
-            // в дереве есть кнопка «Смотреть». Пока её нет, шлём медиаклавишу
-            // Pause (она не переключает воспроизведение, в отличие от тапа).
-            AccessibilityNodeInfo playBtn = findPlayButton(root);
-            if (playBtn != null) {
-                Log.d("TV_AUTO", "paused ok " + boundsStr(playBtn));
-                nextStage(4, 350);
+            // Пауза: на паузе в дереве есть кнопка «Смотреть», при игре —
+            // «Пауза». В мобильной вёрстке тап по центру видео переключает
+            // паузу, в TV-вёрстке — показывает панель; поэтому после тапа
+            // всегда перечитываем дерево, а не шлём тапы наугад.
+            PlayerUi ui = scanUi(root);
+            if (ui.play != null) {
+                Log.d("TV_AUTO", "paused ok " + nodeStr(ui.play));
+                nextStage(4, 400);
                 return;
             }
-            AccessibilityNodeInfo pauseBtn = findPauseButton(root);
-            Log.d("TV_AUTO", "pause check play=none pause="
-                    + (pauseBtn == null ? "none" : boundsStr(pauseBtn)
-                    + " vis=" + isControlVisible(pauseBtn)));
-            // Сначала пробуем медиаклавишу: она не переключает паузу/плей,
-            // когда поток уже реально играет и медиасессия активна.
-            if (pauseMediaTries < 2) {
-                pauseMediaTries++;
-                Log.d("TV_AUTO", "pause media key " + pauseMediaTries);
-                sendMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE);
-                handler.postDelayed(autoRunnable, 1600);
+            if (ui.pause != null) {
+                if (isControlVisible(ui.pause)) {
+                    if (pauseVisibleTaps < 2) {
+                        pauseVisibleTaps++;
+                        Log.d("TV_AUTO", "pause click " + nodeStr(ui.pause));
+                        tapNode(ui.pause);
+                        handler.postDelayed(autoRunnable, 1800);
+                        return;
+                    }
+                } else if (pauseShowTries < 2) {
+                    pauseShowTries++;
+                    Log.d("TV_AUTO", "show controls for pause " + pauseShowTries);
+                    dispatchTap(screenW / 2f, screenH / 2f);
+                    handler.postDelayed(autoRunnable, 1800);
+                    return;
+                } else if (pauseActionTries < 1) {
+                    pauseActionTries++;
+                    Log.d("TV_AUTO", "pause hidden action " + nodeStr(ui.pause));
+                    tapNode(ui.pause);
+                    handler.postDelayed(autoRunnable, 1800);
+                    return;
+                }
+            }
+            if (!ui.any()) {
+                if (now - stageTime > 8000 && now - stageTime < 8500) {
+                    logTreeState("stage3 no ui", root);
+                }
+                if (now - stageTime > 20000) {
+                    Log.d("TV_AUTO", "pause failed, abort");
+                    logTreeState("stage3 timeout", root);
+                    stopAuto();
+                    return;
+                }
+                handler.postDelayed(autoRunnable, 700);
                 return;
             }
-            if (pauseBtn != null && isControlVisible(pauseBtn) && pauseVisibleTaps == 0) {
-                pauseVisibleTaps++;
-                Log.d("TV_AUTO", "pause click visible " + boundsStr(pauseBtn));
-                tapNode(pauseBtn);
-                handler.postDelayed(autoRunnable, 1800);
+            if (now - stageTime > 8000) {
+                Log.d("TV_AUTO", "pause waiting, " + ui.describe());
+            }
+            if (now - stageTime > 25000) {
+                Log.d("TV_AUTO", "pause failed, abort");
+                logTreeState("stage3 timeout", root);
+                stopAuto();
                 return;
             }
-            if (pauseBtn == null && pauseShowTries < 1) {
-                pauseShowTries++;
-                Log.d("TV_AUTO", "show controls for pause");
-                dispatchTap(screenW * 0.25f, screenH * 0.30f);
-                handler.postDelayed(autoRunnable, 1200);
-                return;
-            }
-            if (!musicActive) {
-                Log.d("TV_AUTO", "paused assumed by audio");
-                nextStage(4, 200);
-                return;
-            }
-            Log.d("TV_AUTO", "pause failed, abort");
-            stopAuto();
+            handler.postDelayed(autoRunnable, 700);
             return;
         }
 
         if (autoStage == 4) {
             // Полный экран включаем только на паузе и только по кнопке из
             // дерева доступности; после нажатия проверяем результат.
-            if (findFullscreenExitNode(root) != null || isFullscreen(root)) {
-                Log.d("TV_AUTO", "already fullscreen");
-                nextStage(6, 250);
+            PlayerUi ui = scanUi(root);
+            if (ui.play == null) {
+                Log.d("TV_AUTO", "not paused before fullscreen " + ui.describe());
+                nextStage(3, 250);
                 return;
             }
-            if (findPlayButton(root) == null) {
-                Log.d("TV_AUTO", "not paused before fullscreen");
-                nextStage(3, 200);
-                return;
-            }
-            AccessibilityNodeInfo fs = findFullscreenEnterNode(root);
-            if (fs != null) {
-                if (fsTaps >= 5) {
-                    Log.d("TV_AUTO", "fullscreen failed, resume");
-                    nextStage(6, 200);
+            if (ui.unmute != null) {
+                // Кнопка «Включить звук» есть в дереве — звук выключен.
+                if (!isControlVisible(ui.unmute) && unmuteWait < 5) {
+                    unmuteWait++;
+                    handler.postDelayed(autoRunnable, 700);
                     return;
                 }
-                fsTaps++;
-                Log.d("TV_AUTO", "fullscreen click " + fsTaps + " " + boundsStr(fs)
-                        + " vis=" + isControlVisible(fs));
-                tapNode(fs);
-                nextStage(5, 1500);
+                if (unmuteTaps < 2) {
+                    unmuteTaps++;
+                    Log.d("TV_AUTO", "unmute click " + unmuteTaps + " " + nodeStr(ui.unmute));
+                    tapNode(ui.unmute);
+                    handler.postDelayed(autoRunnable, 2500);
+                    return;
+                }
+                Log.d("TV_AUTO", "unmute failed, continue");
+            } else if (ui.mute != null) {
+                Log.d("TV_AUTO", "sound unmuted " + nodeStr(ui.mute));
+            }
+            if (ui.fsOut != null || isFullscreen(root)) {
+                Log.d("TV_AUTO", "already fullscreen");
+                nextStage(6, 400);
                 return;
             }
-            if (fsShowTries < 2) {
-                fsShowTries++;
-                Log.d("TV_AUTO", "show controls for fullscreen " + fsShowTries);
-                dispatchTap(screenW * 0.25f, screenH * 0.30f);
-                handler.postDelayed(autoRunnable, 1000);
+            if (ui.fsIn == null) {
+                if (now - stageTime < 9000) {
+                    handler.postDelayed(autoRunnable, 700);
+                    return;
+                }
+                Log.d("TV_AUTO", "fullscreen button not found");
+                logTreeState("stage4 no fs", root);
+                nextStage(6, 300);
                 return;
             }
-            Log.d("TV_AUTO", "fullscreen button not found");
-            nextStage(6, 200);
+            if (!isControlVisible(ui.fsIn)) {
+                // Панель на паузе остаётся открытой; даём дереву обновиться.
+                if (fsWait < 5) {
+                    fsWait++;
+                    handler.postDelayed(autoRunnable, 700);
+                    return;
+                }
+            }
+            if (fsTaps >= 4) {
+                Log.d("TV_AUTO", "fullscreen failed, resume");
+                nextStage(6, 300);
+                return;
+            }
+            fsTaps++;
+            Log.d("TV_AUTO", "fullscreen click " + fsTaps + " " + nodeStr(ui.fsIn));
+            tapNode(ui.fsIn);
+            nextStage(5, 1800);
             return;
         }
 
         if (autoStage == 5) {
-            if (findFullscreenExitNode(root) != null || isFullscreen(root)) {
+            PlayerUi ui = scanUi(root);
+            if (ui.fsOut != null || isFullscreen(root)) {
                 Log.d("TV_AUTO", "fullscreen ok");
-                nextStage(6, 300);
-            } else {
-                Log.d("TV_AUTO", "fullscreen not confirmed");
-                nextStage(4, 400);
+                nextStage(6, 500);
+                return;
             }
+            if (now - stageTime > 3500) {
+                Log.d("TV_AUTO", "fullscreen not confirmed " + ui.describe());
+                nextStage(4, 500);
+                return;
+            }
+            handler.postDelayed(autoRunnable, 600);
             return;
         }
 
         if (autoStage == 6) {
-            AccessibilityNodeInfo playBtn = findPlayButton(root);
-            if (playBtn == null) {
-                Log.d("TV_AUTO", "playing, no play button");
-                nextStage(7, 2000);
+            PlayerUi ui = scanUi(root);
+            if (ui.play == null) {
+                if (ui.pause != null) {
+                    Log.d("TV_AUTO", "playing ok");
+                    nextStage(7, 500);
+                    return;
+                }
+                if (now - stageTime < 3500) {
+                    handler.postDelayed(autoRunnable, 600);
+                    return;
+                }
+                Log.d("TV_AUTO", "no play button, assume playing");
+                nextStage(7, 1000);
                 return;
             }
-            if (resumeTaps < 2) {
-                resumeTaps++;
-                Log.d("TV_AUTO", "resume click " + resumeTaps + " " + boundsStr(playBtn));
-                tapNode(playBtn);
-                nextStage(7, 2000);
+            if (resumeTaps >= 3) {
+                Log.d("TV_AUTO", "resume failed, stop");
+                logTreeState("resume fail", root);
+                stopAuto();
                 return;
             }
-            if (resumeMediaTries < 1) {
-                resumeMediaTries++;
-                Log.d("TV_AUTO", "resume media key");
-                sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY);
-                nextStage(7, 2000);
-                return;
-            }
-            Log.d("TV_AUTO", "resume failed, stop");
-            stopAuto();
+            resumeTaps++;
+            Log.d("TV_AUTO", "resume click " + resumeTaps + " " + nodeStr(ui.play));
+            tapNode(ui.play);
+            nextStage(7, 1800);
             return;
         }
 
         if (autoStage == 7) {
-            AccessibilityNodeInfo playBtn = findPlayButton(root);
-            if (playBtn == null) {
-                Log.d("TV_AUTO", "done, playing");
+            PlayerUi ui = scanUi(root);
+            if (ui.play != null) {
+                Log.d("TV_AUTO", "still paused " + nodeStr(ui.play));
+                nextStage(6, 500);
+                return;
+            }
+            if (ui.pause != null) {
+                Log.d("TV_AUTO", "done, playing music=" + musicActive);
                 stopAuto();
                 return;
             }
-            Log.d("TV_AUTO", "still paused " + boundsStr(playBtn));
-            nextStage(6, 200);
+            if (now - stageTime > 3500) {
+                Log.d("TV_AUTO", "done, playing (no buttons) music=" + musicActive);
+                stopAuto();
+                return;
+            }
+            handler.postDelayed(autoRunnable, 700);
             return;
         }
 
@@ -824,6 +874,108 @@ public class MouseService extends AccessibilityService {
             }
         } catch (Exception e) {
             Log.d("TV_AUTO", "tap node err " + e);
+        }
+    }
+
+    private class PlayerUi {
+        AccessibilityNodeInfo play, pause, unmute, mute, fsIn, fsOut;
+        int seen = 0;
+
+        boolean any() {
+            return play != null || pause != null || unmute != null
+                    || mute != null || fsIn != null || fsOut != null;
+        }
+
+        String describe() {
+            return "play=" + nodeStr(play) + " pause=" + nodeStr(pause)
+                    + " unmute=" + nodeStr(unmute) + " mute=" + nodeStr(mute)
+                    + " fsIn=" + nodeStr(fsIn) + " fsOut=" + nodeStr(fsOut)
+                    + " seen=" + seen;
+        }
+    }
+
+    private PlayerUi scanUi(AccessibilityNodeInfo root) {
+        PlayerUi ui = new PlayerUi();
+        scanNode(root, ui, 0);
+        return ui;
+    }
+
+    private void scanNode(AccessibilityNodeInfo node, PlayerUi ui, int depth) {
+        if (node == null || depth > 80 || ui.seen > 6000) return;
+        ui.seen++;
+        try {
+            String label = labelOf(node);
+            if (label != null) {
+                if (ui.play == null && (label.equals("смотреть") || label.equals("воспроизвести")
+                        || label.equals("продолжить") || label.equals("play"))) {
+                    ui.play = node;
+                } else if (ui.pause == null && (label.equals("пауза") || label.equals("pause"))) {
+                    ui.pause = node;
+                } else if (ui.unmute == null && label.equals("включить звук")) {
+                    ui.unmute = node;
+                } else if (ui.mute == null && (label.equals("выключить звук")
+                        || label.equals("отключить звук"))) {
+                    ui.mute = node;
+                }
+                boolean full = label.contains("полноэкр")
+                        || label.contains("fullscreen") || label.contains("full screen");
+                if (full) {
+                    boolean exit = label.contains("выйти") || label.contains("выход")
+                            || label.contains("свернуть") || label.contains("уменьшить")
+                            || label.contains("exit");
+                    if (exit) {
+                        if (ui.fsOut == null) ui.fsOut = node;
+                    } else if (ui.fsIn == null) {
+                        ui.fsIn = node;
+                    }
+                }
+            }
+            int n = node.getChildCount();
+            for (int i = 0; i < n; i++) {
+                AccessibilityNodeInfo ch = null;
+                try {
+                    ch = node.getChild(i);
+                } catch (Exception ignored) {
+                }
+                if (ch != null) scanNode(ch, ui, depth + 1);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private String labelOf(AccessibilityNodeInfo node) {
+        try {
+            CharSequence t = node.getText();
+            if (t != null) {
+                String s = t.toString().trim();
+                if (!s.isEmpty()) return s.length() <= 80 ? s.toLowerCase() : null;
+            }
+            CharSequence cd = node.getContentDescription();
+            if (cd != null) {
+                String s = cd.toString().trim();
+                if (!s.isEmpty()) return s.length() <= 80 ? s.toLowerCase() : null;
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private String nodeStr(AccessibilityNodeInfo node) {
+        if (node == null) return "none";
+        return boundsStr(node) + (isControlVisible(node) ? "v" : "h");
+    }
+
+    private void logTreeState(String tag, AccessibilityNodeInfo root) {
+        if (root == null) {
+            Log.d("TV_AUTO", tag + ": root=null");
+            return;
+        }
+        try {
+            CharSequence cls = root.getClassName();
+            Log.d("TV_AUTO", tag + ": root=" + cls + boundsStr(root)
+                    + " " + scanUi(root).describe());
+        } catch (Exception e) {
+            Log.d("TV_AUTO", tag + ": err " + e);
         }
     }
 
