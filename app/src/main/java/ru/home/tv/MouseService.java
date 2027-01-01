@@ -73,6 +73,7 @@ public class MouseService extends AccessibilityService {
     private int soundAttempts = 0;
     private int autoGen = 0;
     private long autoDeadline = 0;
+    private long armedAt = 0;
     private long playerSeenAt = 0;
     private long lastSoundAttemptAt = 0;
     private long stageTime = 0;
@@ -304,7 +305,8 @@ public class MouseService extends AccessibilityService {
         soundDone = false;
         soundAttempts = 0;
         autoRunning = true;
-        autoDeadline = SystemClock.uptimeMillis() + AUTO_MAX_MS;
+        armedAt = SystemClock.uptimeMillis();
+        autoDeadline = armedAt + AUTO_MAX_MS;
         playerSeenAt = 0;
         lastSoundAttemptAt = 0;
         stageTime = 0;
@@ -327,11 +329,26 @@ public class MouseService extends AccessibilityService {
 
     private void tryAutoFullscreen() {
         if (!autoRunning) return;
-        if (!isBrowser(fgPackage) || !wantMouse || fgClass.contains("FirstRun")) {
+        if (!wantMouse) {
             stopAuto();
             return;
         }
         long now = SystemClock.uptimeMillis();
+        if (!isBrowser(fgPackage)) {
+            // Chrome на Mi Box может открываться дольше, чем идёт первичная задержка:
+            // ждём его окно до 30 секунд, а не сбрасываем автозапуск сразу.
+            if (now - armedAt > 30000) {
+                Log.d("TV_AUTO", "browser did not open, stop");
+                stopAuto();
+                return;
+            }
+            handler.postDelayed(autoRunnable, 500);
+            return;
+        }
+        if (fgClass.contains("FirstRun")) {
+            stopAuto();
+            return;
+        }
         if (now > autoDeadline) {
             Log.d("TV_AUTO", "auto deadline, stage=" + autoStage);
             stopAuto();
