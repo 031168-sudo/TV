@@ -173,11 +173,15 @@ public class MouseService extends AccessibilityService {
                 }
             }
         } else if (pkg.equals(getPackageName()) && cls.contains("Activity")) {
-            if (playbackActive) pausePlayback();
-            playbackArmed = false;
-            stopAuto();
-            if (mouseOn) disableMouse(false);
-            wantMouse = false;
+            // Во время запуска канала окно MainActivity может прислать событие
+            // уже после arm(), но до открытия Chrome — такое событие не сбрасывает автозапуск.
+            if (playbackActive || !playbackArmed) {
+                if (playbackActive) pausePlayback();
+                playbackArmed = false;
+                stopAuto();
+                if (mouseOn) disableMouse(false);
+                wantMouse = false;
+            }
         } else if (playbackActive && !pkg.isEmpty() && !pkg.equals("com.android.systemui")
                 && cls.contains("Activity")) {
             // Ушли на домашний экран или в другое приложение — останавливаем вещание
@@ -375,7 +379,12 @@ public class MouseService extends AccessibilityService {
                 dispatchTap(screenW * 0.25f, screenH * 0.30f);
                 handler.postDelayed(() -> {
                     if (!autoRunning || gen != autoGen) return;
+                    // Звук мог включиться сам между тапом и этой проверкой —
+                    // тогда повторный тап по кнопке звука снова его выключит.
+                    if (audioManager != null && audioManager.isMusicActive()) return;
                     AccessibilityNodeInfo r = getRootInActiveWindow();
+                    if (r != null && (findNodeByText(r, "выключить звук")
+                            || findNodeByText(r, "отключить звук"))) return;
                     AccessibilityNodeInfo unmute = findNodeByLabel(r, "включить звук");
                     if (unmute != null) {
                         Log.d("TV_AUTO", "unmute by node");
