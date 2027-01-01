@@ -79,6 +79,7 @@ public class MouseService extends AccessibilityService {
     private long lastSoundAttemptAt = 0;
     private long stageTime = 0;
     private int pauseNodeTaps = 0;
+    private int pauseVisibleTaps = 0;
     private int pauseMediaTries = 0;
     private int pauseShowTries = 0;
     private int fsTaps = 0;
@@ -167,6 +168,7 @@ public class MouseService extends AccessibilityService {
         CharSequence c = event.getClassName();
         String pkg = p == null ? "" : p.toString();
         String cls = c == null ? "" : c.toString();
+        Log.d("TV_AUTO", "win " + pkg + "/" + cls + " play=" + playbackActive + " armed=" + playbackArmed);
         if (isBrowser(pkg)) {
             fgPackage = pkg;
             fgClass = cls;
@@ -323,6 +325,7 @@ public class MouseService extends AccessibilityService {
         soundDone = false;
         soundAttempts = 0;
         pauseNodeTaps = 0;
+        pauseVisibleTaps = 0;
         pauseMediaTries = 0;
         pauseShowTries = 0;
         fsTaps = 0;
@@ -428,6 +431,7 @@ public class MouseService extends AccessibilityService {
                     if (r != null && (findNodeByText(r, "выключить звук")
                             || findNodeByText(r, "отключить звук"))) return;
                     AccessibilityNodeInfo unmute = findNodeByLabel(r, "включить звук");
+                    Log.d("TV_AUTO", "unmute node=" + (unmute != null ? boundsStr(unmute) : "none"));
                     if (unmute != null) {
                         Log.d("TV_AUTO", "unmute by node");
                         tapNode(unmute);
@@ -451,21 +455,25 @@ public class MouseService extends AccessibilityService {
                 return;
             }
             AccessibilityNodeInfo pauseBtn = findPauseButton(root);
-            if (pauseBtn != null && pauseNodeTaps == 0) {
-                pauseNodeTaps++;
-                Log.d("TV_AUTO", "pause click " + boundsStr(pauseBtn));
-                tapNode(pauseBtn);
-                handler.postDelayed(autoRunnable, 1600);
-                return;
+            if (pauseBtn != null) {
+                boolean vis = isControlVisible(pauseBtn);
+                if ((!vis && pauseNodeTaps == 0) || (vis && pauseVisibleTaps == 0)) {
+                    if (vis) pauseVisibleTaps++; else pauseNodeTaps++;
+                    Log.d("TV_AUTO", "pause click " + (vis ? "visible " : "hidden ")
+                            + boundsStr(pauseBtn));
+                    tapNode(pauseBtn);
+                    handler.postDelayed(autoRunnable, 1700);
+                    return;
+                }
             }
-            if (pauseMediaTries < 3) {
+            if (pauseMediaTries < 2) {
                 pauseMediaTries++;
                 Log.d("TV_AUTO", "pause media key " + pauseMediaTries);
                 sendMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE);
                 handler.postDelayed(autoRunnable, 1500);
                 return;
             }
-            if (pauseShowTries < 3) {
+            if (pauseShowTries < 2) {
                 pauseShowTries++;
                 Log.d("TV_AUTO", "show controls for pause " + pauseShowTries);
                 dispatchTap(screenW * 0.25f, screenH * 0.30f);
@@ -503,16 +511,17 @@ public class MouseService extends AccessibilityService {
                     return;
                 }
                 fsTaps++;
-                Log.d("TV_AUTO", "fullscreen click " + fsTaps + " " + boundsStr(fs));
+                Log.d("TV_AUTO", "fullscreen click " + fsTaps + " " + boundsStr(fs)
+                        + " vis=" + isControlVisible(fs));
                 tapNode(fs);
                 nextStage(5, 1500);
                 return;
             }
-            if (fsShowTries < 3) {
+            if (fsShowTries < 2) {
                 fsShowTries++;
                 Log.d("TV_AUTO", "show controls for fullscreen " + fsShowTries);
                 dispatchTap(screenW * 0.25f, screenH * 0.30f);
-                handler.postDelayed(autoRunnable, 900);
+                handler.postDelayed(autoRunnable, 1000);
                 return;
             }
             Log.d("TV_AUTO", "fullscreen button not found");
@@ -574,13 +583,20 @@ public class MouseService extends AccessibilityService {
 
     private void sendMediaKey(int keyCode) {
         try {
-            if (audioManager == null) return;
+            if (audioManager == null) {
+                audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
+            }
+            if (audioManager == null) {
+                Log.d("TV_AUTO", "media key: no audio manager");
+                return;
+            }
             long now = SystemClock.uptimeMillis();
             audioManager.dispatchMediaKeyEvent(new KeyEvent(now, now,
                     KeyEvent.ACTION_DOWN, keyCode, 0));
             audioManager.dispatchMediaKeyEvent(new KeyEvent(now, now,
                     KeyEvent.ACTION_UP, keyCode, 0));
-        } catch (Exception e) {
+            Log.d("TV_AUTO", "media key sent " + keyCode);
+        } catch (Throwable e) {
             Log.d("TV_AUTO", "media key err: " + e);
         }
     }
@@ -747,33 +763,57 @@ public class MouseService extends AccessibilityService {
         }
     }
 
+    private boolean isControlVisible(AccessibilityNodeInfo node) {
+        if (node == null) return false;
+        try {
+            Rect r = new Rect();
+            node.getBoundsInScreen(r);
+            if (r.width() <= 0 || r.height() <= 0) return false;
+            // У скрытой панели кнопки сдвинуты вниз на 30 CSS px (60 px на этом
+            // экране), поэтому их верх оказывается почти у нижнего края.
+            return r.top < screenH - dp(20);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private void tapNode(AccessibilityNodeInfo node) {
         try {
             Rect r = new Rect();
             node.getBoundsInScreen(r);
-            if (r.width() > 0 && r.height() > 0) {
+            boolean vis = isControlVisible(node);
+            if (vis && r.width() >= 6 && r.height() >= 6) {
+                // Кликаем по центру видимой части кнопки: у кнопки, вылезающей
+                // за правый край (мобильная вёрстка при 1024 px), центр сдвинут.
                 float tx = r.centerX();
                 float ty = r.centerY();
-                if (r.bottom >= screenH - 4) ty = screenH - 36;
-                if (r.right >= screenW - 4) tx = screenW - 36;
+                if (r.right >= screenW - 2) tx = (Math.max(0, r.left) + screenW) / 2f;
+                if (r.bottom >= screenH - 2) ty = (Math.max(0, r.top) + screenH) / 2f;
+                tx = Math.max(2f, Math.min(screenW - 2f, tx));
+                ty = Math.max(2f, Math.min(screenH - 2f, ty));
+                Log.d("TV_AUTO", "tap node " + (int) tx + "," + (int) ty
+                        + " " + boundsStr(node));
                 dispatchTap(tx, ty);
                 return;
             }
-            AccessibilityNodeInfo target = node;
-            if (!target.isClickable()) {
-                AccessibilityNodeInfo p = node.getParent();
-                for (int d = 0; d < 3 && p != null; d++) {
-                    if (p.isClickable()) {
-                        target = p;
-                        break;
-                    }
-                    p = p.getParent();
-                }
+            boolean clicked = false;
+            if (node.isClickable()) {
+                clicked = node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
             }
-            if (target.isClickable()) {
-                target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            Log.d("TV_AUTO", "node action " + boundsStr(node) + " vis=" + vis
+                    + " clickable=" + node.isClickable() + " ret=" + clicked);
+            if (clicked) return;
+            if (r.width() > 0 && r.height() > 0) {
+                float tx = r.centerX();
+                float ty = r.centerY();
+                if (r.right >= screenW - 2) tx = (Math.max(0, r.left) + screenW) / 2f;
+                if (r.bottom >= screenH - 2) ty = (Math.max(0, r.top) + screenH) / 2f;
+                tx = Math.max(2f, Math.min(screenW - 2f, tx));
+                ty = Math.max(2f, Math.min(screenH - 2f, ty));
+                dispatchTap(tx, ty);
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            Log.d("TV_AUTO", "tap node err " + e);
         }
     }
 
